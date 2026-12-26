@@ -472,7 +472,10 @@ class advanced_search extends rcube_plugin
         if ($filter === 'DELETED') {
             return $negated ? 'UNDELETED' : 'NOT UNDELETED';
         }
-        $command = $negated ? 'NOT ' . $filter : $filter;
+        // Roundcube's quick search uses HEADER SUBJECT, including for repeated
+        // subject headers; IMAP SUBJECT can inspect only the envelope subject.
+        $command = $negated ? 'NOT ' : '';
+        $command .= $filter === 'SUBJECT' ? 'HEADER SUBJECT' : $filter;
         if ($flag) {
             return $command;
         }
@@ -508,7 +511,7 @@ class advanced_search extends rcube_plugin
             }
             $command .= ' ' . $this->quote($value);
         } else {
-            $command .= ' ' . $this->quote($value);
+            $command .= ' ' . ($filter === 'SUBJECT' ? rcube_imap_generic::escape($value) : $this->quote($value));
         }
 
         return $command;

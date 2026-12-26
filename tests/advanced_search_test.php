@@ -60,6 +60,10 @@ class rcube_imap_generic
 {
     public static function escape($value, $force_quotes = false)
     {
+        if ($value === '') { return '""'; }
+        if (!$force_quotes && !preg_match('/[\x00-\x20\x22\x25\x28-\x2A\x5B-\x5D\x7B\x7D\x80-\xFF]/', $value)) {
+            return $value;
+        }
         if (preg_match('/[\r\n\x00\x80-\xFF]/', $value)) {
             return '{' . strlen($value) . "}\r\n" . $value;
         }
@@ -283,11 +287,18 @@ try {
     same(advanced_search::PLUGIN_VERSION, $info['version'], 'plugin info exposes the source version');
 
     [$plugin] = plugin();
-    same('SUBJECT "test"', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion');
-    same('OR SUBJECT "a" BODY "b" HEADER FROM "x@example.com"', $plugin->get_search_query([
+    same('HEADER SUBJECT test', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion uses native subject header search');
+    same('HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([
+        part('SUBJECT', 'ebay'), part('SUBJECT', 'order'),
+    ]), 'subject AND matches native quick-search terms');
+    same('OR HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([
+        part('SUBJECT', 'ebay'), part('SUBJECT', 'order', 'or'),
+    ]), 'subject OR remains grouped');
+    same('NOT HEADER SUBJECT ebay', $plugin->get_search_query([part('SUBJECT', 'ebay', 'and', true)]), 'negated subject uses native header search');
+    same('OR HEADER SUBJECT a BODY "b" HEADER FROM "x@example.com"', $plugin->get_search_query([
         part('SUBJECT', 'a'), part('BODY', 'b', 'or'), part('HEADER FROM', 'x@example.com'),
     ]), 'OR group followed by implicit AND');
-    same('OR SUBJECT "a" (OR BODY "b" SUBJECT "c")', $plugin->get_search_query([
+    same('OR HEADER SUBJECT a (OR BODY "b" HEADER SUBJECT c)', $plugin->get_search_query([
         part('SUBJECT', 'a'), part('BODY', 'b', 'or'), part('SUBJECT', 'c', 'or'),
     ]), 'OR chain grouping');
     same('NOT SEEN', $plugin->get_search_query([part('SEEN', '', 'and', true)]), 'negated flag');
@@ -302,8 +313,8 @@ try {
     same(0, $plugin->get_search_query([part('LARGER', '1.1 B')]), 'fractional byte');
     same(0, $plugin->get_search_query([part('LARGER', '5G')]), 'IMAP size overflow');
     same('HEADER FROM "x@example.com"', $plugin->get_search_query([part('HEADER FROM', ' x@example.com, ')]), 'email trimming');
-    same('SUBJECT "a \\"b\\""', $plugin->get_search_query([part('SUBJECT', 'a "b"')]), 'IMAP quote escaping');
-    same('SUBJECT "a b"', $plugin->get_search_query([part('SUBJECT', "a\r\nb")]), 'newline neutralization');
+    same('HEADER SUBJECT "a \\"b\\""', $plugin->get_search_query([part('SUBJECT', 'a "b"')]), 'IMAP quote escaping');
+    same('HEADER SUBJECT "a b"', $plugin->get_search_query([part('SUBJECT', "a\r\nb")]), 'newline neutralization');
     same('', $plugin->get_search_query([part('SUBJECT', 'ignored', 'and', false, true)]), 'excluded criterion');
     same('', $plugin->get_search_query([part('SUBJECT', '')]), 'empty criterion');
     same(0, $plugin->get_search_query([part('UNSUPPORTED', 'x')]), 'unknown criterion');
@@ -311,8 +322,8 @@ try {
     same(0, $plugin->get_search_query(array_fill(0, 101, part('SUBJECT', 'x'))), 'criterion limit');
     same(0, $plugin->get_search_query([part('SUBJECT', str_repeat('a', 4097))]), 'criterion value limit');
     same(0, $plugin->get_search_query([part('SUBJECT', "a\0b")]), 'NUL rejected');
-    same('SUBJECT "x\\" OR ALL OR SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', 'x" OR ALL OR SUBJECT "y')]), 'IMAP search predicate injection escaped');
-    same('SUBJECT "x\\" Z999 UID STORE 1:* +FLAGS (\\\\Deleted) Z998 SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', "x\"\r\nZ999 UID STORE 1:* +FLAGS (\\Deleted)\r\nZ998 SUBJECT \"y")]), 'IMAP command injection neutralized');
+    same('HEADER SUBJECT "x\\" OR ALL OR SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', 'x" OR ALL OR SUBJECT "y')]), 'IMAP search predicate injection escaped');
+    same('HEADER SUBJECT "x\\" Z999 UID STORE 1:* +FLAGS (\\\\Deleted) Z998 SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', "x\"\r\nZ999 UID STORE 1:* +FLAGS (\\Deleted)\r\nZ998 SUBJECT \"y")]), 'IMAP command injection neutralized');
 
     [$plugin, $rc] = plugin();
     $_POST = ['search_name' => '  Café <team>  ', 'search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX', 'sub_folders' => 'true'];
@@ -422,7 +433,7 @@ try {
     same([], $rc->output->env['advanced_search_flags'], 'leaving advanced search clears flags');
 
     [$plugin, $rc] = plugin();
-    $set = ['SUBJECT "x"', new TestResult('INBOX', 2), 'UTF-8', 'date', false];
+    $set = ['HEADER SUBJECT x', new TestResult('INBOX', 2), 'UTF-8', 'date', false];
     $_SESSION = ['search_request' => advanced_search::SEARCH_REQUEST, 'search' => $set, 'av_current_folder' => 'INBOX', 'av_search' => [part('SUBJECT', 'x')]];
     $_GET = ['_search' => advanced_search::SEARCH_REQUEST, '_refresh' => '1'];
     $rc->config->set('message_threading', ['INBOX' => true]);
