@@ -371,7 +371,10 @@ try {
     same('HEADER SUBJECT test', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion uses native subject header search');
     same('HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([
         part('SUBJECT', 'ebay'), part('SUBJECT', 'order'),
-    ]), 'subject AND matches native quick-search terms');
+    ]), 'subject AND matches native quick search restricted to Subject');
+    same('HEADER FROM "ebay" HEADER SUBJECT order', $plugin->get_search_query([
+        part('HEADER FROM', 'ebay'), part('SUBJECT', 'order'),
+    ]), 'sender and subject can be combined to find a native default sender match');
     same('OR HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([
         part('SUBJECT', 'ebay'), part('SUBJECT', 'order', 'or'),
     ]), 'subject OR remains grouped');

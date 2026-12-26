@@ -56,6 +56,7 @@
     $labels['searchoperator'] = 'Combine with the previous criterion';
     $labels['searchvalue'] = 'Search value';
     $labels['size_hint'] = 'Bytes or a size such as 1 MB';
+    $labels['subject_search_hint'] = 'Subject Contains searches only the subject. In Inbox, Roundcube quick search also checks From by default; combine From and Subject Contains to search both.';
     $labels['emptysearch'] = 'Enter at least one search criterion.';
     $labels['invalidcriteria'] = 'Check the search criteria and values.';
     $labels['searchnameempty'] = 'Enter a name for this search.';

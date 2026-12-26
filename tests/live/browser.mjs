@@ -81,6 +81,47 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
         await page.locator('#adsearch-popup').waitFor({ state: 'visible', timeout: 15000 });
     }
 
+    async function quickSearch(value, count, headers) {
+        const response = page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return url.searchParams.get('_action') === 'search' && url.searchParams.get('_q') === value;
+        });
+        await page.locator('#mailsearchform').fill(value);
+        await page.locator('#mailsearchform').press('Enter');
+        const native = await response;
+        assert.equal(native.status(), 200);
+        const params = new URL(native.url()).searchParams;
+        assert.equal(params.get('_scope'), 'base');
+        assert.deepEqual((params.get('_headers') || '').split(',').sort(), headers.slice().sort());
+        await page.waitForFunction(count => !rcmail.busy && rcmail.env.messagecount === count && document.querySelectorAll('#messagelist tr.message').length === count, count);
+        return (await rows()).map(row => row.subject).sort();
+    }
+
+    async function advancedSearch(folder, firstFilter, secondFilter, count) {
+        await openDialog();
+        await page.locator('#adsearch-popup select[name=folder]').selectOption(folder);
+        const first = page.locator('#adsearch-popup tr.adv-search-criteria').first();
+        await first.locator('select[name=filter]').selectOption(firstFilter);
+        await first.locator('input[name=filter-val]').fill('ebay');
+        const second = page.locator('#adsearch-popup tr.adv-search-criteria').nth(1);
+        await second.locator('select[name=filter]').selectOption(secondFilter);
+        await second.locator('input[name=filter-val]').fill('order');
+        await second.locator('select[name=method]').selectOption('and');
+        const response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+        await page.locator('#adsearch-popup input[name=search]').first().click();
+        const advanced = await response;
+        assert.equal(advanced.status(), 200);
+        const data = new URLSearchParams(advanced.request().postData());
+        assert.equal(data.get('folder'), folder);
+        assert.equal(data.get('search[0][filter]'), firstFilter);
+        assert.equal(data.get('search[0][filter-val]'), 'ebay');
+        assert.equal(data.get('search[1][filter]'), secondFilter);
+        assert.equal(data.get('search[1][filter-val]'), 'order');
+        assert.equal(data.get('search[1][method]'), 'and');
+        await page.waitForFunction(count => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.busy && rcmail.env.messagecount === count && document.querySelectorAll('#messagelist tr.message').length === count, count);
+        return { subjects: (await rows()).map(row => row.subject).sort(), response: await advanced.text() };
+    }
+
     async function search(folder, value, count = 1) {
         await openDialog();
         await page.locator('#adsearch-popup select[name=folder]').selectOption(folder);
@@ -132,24 +173,17 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await shot('dialog');
         });
 
-        await step('Elastic And/Or alignment and subject AND match native quick search', async () => {
+        await step('Elastic alignment and subject-only parity with native quick search', async () => {
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
-            await page.evaluate(() => { rcmail.set_searchmods({ subject: 1 }); rcmail.set_searchscope('base'); });
-            const quickResponse = page.waitForResponse(response => {
-                const url = new URL(response.url());
-                return url.searchParams.get('_action') === 'search' && url.searchParams.get('_q') === 'ebay order';
-            });
-            await page.locator('#mailsearchform').fill('ebay order');
-            await page.locator('#mailsearchform').press('Enter');
-            const native = await quickResponse;
-            assert.equal(native.status(), 200);
-            assert.equal(new URL(native.url()).searchParams.get('_headers'), 'subject');
-            assert.equal(new URL(native.url()).searchParams.get('_scope'), 'base');
-            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 3 && document.querySelectorAll('#messagelist tr.message').length === 3);
-            const nativeSubjects = (await rows()).map(row => row.subject).sort();
+            await page.evaluate(() => rcmail.set_searchscope('base'));
+            const nativeDefault = await quickSearch('ebay order', 4, ['subject', 'from']);
+            assert.deepEqual(nativeDefault, ['Order received', 'Order reference', 'Order update from eBay', 'eBay order confirmation'].sort());
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1 }));
+            const nativeSubjects = await quickSearch('ebay order', 3, ['subject']);
             assert.deepEqual(nativeSubjects, ['Order reference', 'Order update from eBay', 'eBay order confirmation'].sort());
 
             await openDialog();
+            assert.match(await page.locator('#adsearch-popup .adv-search-hint').innerText(), /Subject Contains searches only the subject.*From by default/);
             await page.locator('#adsearch-popup select[name=folder]').selectOption('INBOX');
             const first = page.locator('#adsearch-popup tr.adv-search-criteria').first();
             await first.locator('select[name=filter]').selectOption('SUBJECT');
@@ -166,24 +200,14 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
                 return { methodTop: method.top, fieldTop: field.top, methodRight: method.right, fieldLeft: field.left, deleteTop: remove.top,
                     methodAlign: getComputedStyle(row.querySelector('[name=method]').closest('td')).verticalAlign };
             });
-            report.subjectSearch = { native: nativeSubjects, geometry };
+            report.subjectSearch = { nativeDefault, nativeSubjectOnly: nativeSubjects, geometry };
             await shot('subject-search');
 
-            const advancedResponse = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
-            await page.locator('#adsearch-popup input[name=search]').first().click();
-            const advanced = await advancedResponse;
-            assert.equal(advanced.status(), 200);
-            const data = new URLSearchParams(advanced.request().postData());
-            assert.equal(data.get('search[0][filter]'), 'SUBJECT');
-            assert.equal(data.get('search[0][filter-val]'), 'ebay');
-            assert.equal(data.get('search[1][filter]'), 'SUBJECT');
-            assert.equal(data.get('search[1][filter-val]'), 'order');
-            assert.equal(data.get('search[1][method]'), 'and');
-            await page.waitForFunction(() => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.busy);
-            const advancedSubjects = (await rows()).map(row => row.subject).sort();
-            report.subjectSearch.advanced = advancedSubjects;
-            assert.equal((await env()).count, 3);
-            assert.deepEqual(advancedSubjects, nativeSubjects);
+            const advanced = await advancedSearch('INBOX', 'SUBJECT', 'SUBJECT', 3);
+            report.subjectSearch.advanced = advanced.subjects;
+            assert.deepEqual(advanced.subjects, nativeSubjects);
+            assert.ok(!advanced.subjects.includes('Order received'), 'sender-only match must not satisfy two Subject Contains criteria');
+            assert.ok(!advanced.subjects.includes('Order confirmation'), 'subject with order alone must not satisfy two Subject Contains criteria');
             assert.equal(geometry.methodAlign, 'top');
             assert.ok(Math.abs(geometry.methodTop - geometry.fieldTop) <= 2, `And/Or control is ${geometry.methodTop - geometry.fieldTop}px below the field dropdown`);
             assert.ok(geometry.methodRight <= geometry.fieldLeft, 'And/Or control should sit beside the field dropdown');
@@ -193,13 +217,47 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             const orResponse = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
             await page.locator('#adsearch-popup input[name=search]').first().click();
             assert.equal((await orResponse).status(), 200);
-            await page.waitForFunction(() => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.busy && rcmail.env.messagecount === 5);
+            await page.waitForFunction(() => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.busy && rcmail.env.messagecount === 6 && document.querySelectorAll('#messagelist tr.message').length === 6);
             const orSubjects = (await rows()).map(row => row.subject).sort();
             report.subjectSearch.or = orSubjects;
-            assert.deepEqual(orSubjects, ['Order confirmation', 'Order reference', 'Order update from eBay', 'eBay order confirmation', 'eBay shipment'].sort());
+            assert.deepEqual(orSubjects, ['Order confirmation', 'Order received', 'Order reference', 'Order update from eBay', 'eBay order confirmation', 'eBay shipment'].sort());
+            const from = await advancedSearch('INBOX', 'HEADER FROM', 'SUBJECT', 1);
+            report.subjectSearch.fromAndSubject = from.subjects;
+            assert.deepEqual(from.subjects, ['Order received']);
+            const inbox = inspect(python, imapPort).INBOX;
+            report.subjectSearch.senders = Object.fromEntries(inbox.filter(message => ['Order received', 'Order confirmation'].includes(message.subject)).map(message => [message.subject, message.from]));
+            assert.equal(report.subjectSearch.senders['Order received'], 'eBay <orders@ebay.com>');
+            assert.ok(!report.subjectSearch.senders['Order confirmation'].toLowerCase().includes('ebay'));
             await openDialog();
             await page.locator('#adsearch-popup input[name=reset]').click();
+            assert.equal(await page.locator('#adsearch-popup .adv-search-hint').isVisible(), true);
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1, from: 1 }));
+            await quickSearch('ebay order', 4, ['subject', 'from']);
+        });
+
+        await step('sender-only eBay order reproduces zero subject matches and the From workaround', async () => {
+            await page.goto(base + '/?_task=mail&_mbox=Archive', { waitUntil: 'networkidle' });
+            const native = await quickSearch('ebay order', 1, ['subject', 'from']);
+            assert.deepEqual(native, ['Order confirmed']);
+            await page.evaluate(() => rcmail.clear_messages());
+            await openDialog();
+            await page.locator('#adsearch-popup select[name=folder]').selectOption('Archive');
+            await page.locator('#adsearch-popup button[name=add]').first().click();
+            const subject = await advancedSearch('Archive', 'SUBJECT', 'SUBJECT', 0);
+            assert.deepEqual(subject.subjects, []);
+            assert.match(subject.response, /searchnomatch|Search returned no matches/);
+            await openDialog();
+            await shot('sender-subject-zero');
+            await page.evaluate(() => rcmail.clear_messages());
+            const from = await advancedSearch('Archive', 'HEADER FROM', 'SUBJECT', 1);
+            assert.deepEqual(from.subjects, native);
+            report.senderOnly = { folder: 'Archive', native, subjectOnly: subject.subjects, fromAndSubject: from.subjects,
+                sender: inspect(python, imapPort).Archive.find(message => message.subject === 'Order confirmed')?.from };
+            assert.equal(report.senderOnly.sender, 'eBay <orders@ebay.com>');
+            await openDialog();
+            await shot('sender-subject-search');
+            await page.goto(base + '/?_task=mail&_mbox=INBOX', { waitUntil: 'networkidle' });
         });
 
         await step('multifolder search, folder headers and native pagination', async () => {

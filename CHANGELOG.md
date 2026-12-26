@@ -12,6 +12,7 @@ All notable changes to `advanced_search` should be documented in this file.
 - Correct the Composer package name to `acjohnson/advanced_search` so it resolves from the fork and Roundcube installs it in `plugins/advanced_search`.
 - Align Elastic And/Or controls with the field dropdown and use Roundcube's native `HEADER SUBJECT` search semantics for subject criteria.
 - Show the installed Git commit's short hash beside the plugin version on Roundcube's About screen for Git, archive and Composer deployments.
+- Clarify that Roundcube quick search also checks From by default and add live regressions for sender/subject matches versus subject-only searches.
 
 ## [2.1.7] - 2026-04-11
 

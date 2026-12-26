@@ -246,6 +246,8 @@ test('dialog keeps Elastic styling and resizes without clipping mobile content',
     const operatorSelect = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-and-or select');
     assert.equal(operatorSelect.style.getPropertyValue('margin-top'), '0.15rem');
     assert.equal(operatorSelect.style.getPropertyValue('margin-right'), '0px');
+    const hint = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-hint');
+    assert.equal(hint.style.getPropertyValue('font-size'), '0.875rem');
     const mobile = Array.from(style.sheet.cssRules).find(item => item.conditionText === 'screen and (max-width: 480px)');
     const rules = Array.from(mobile.cssRules);
     assert.equal(rules.find(item => item.selectorText === '.advanced_search_dialog .ui-dialog-content').style.getPropertyValue('max-height'), 'none');
