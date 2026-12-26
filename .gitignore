@@ -3,3 +3,4 @@
 *.zip
 translate_locales.php
 config.inc.php
+/tests/node_modules/

@@ -1,0 +1,58 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.2']
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring
+          coverage: none
+      - name: Lint PHP files
+        run: |
+          set -euo pipefail
+          files=$(git ls-files '*.php' '*.inc' '*.dist')
+          test -n "$files"
+          printf '%s\n' "$files" | while IFS= read -r file; do
+            php -l "$file"
+          done
+      - name: Run PHP regressions
+        run: php tests/advanced_search_test.php
+
+  javascript:
+    name: JavaScript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - name: Install test dependencies
+        run: npm ci --prefix tests
+      - name: Check JavaScript syntax
+        run: node --check advanced_search.js
+      - name: Run JavaScript regressions
+        run: npm test --prefix tests

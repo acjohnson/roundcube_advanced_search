@@ -1,0 +1,15 @@
+{
+  "name": "roundcube-advanced-search-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test advanced_search.test.js"
+  },
+  "engines": {
+    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+  },
+  "devDependencies": {
+    "jquery": "3.7.1",
+    "jquery-ui-dist": "1.13.3",
+    "jsdom": "27.4.0"
+  }
+}

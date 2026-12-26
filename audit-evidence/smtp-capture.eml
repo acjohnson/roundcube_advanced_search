@@ -1,0 +1,12 @@
+MIME-Version: 1.0
+Date: Sat, 26 Dec 2026 09:33:06 +0000
+From: audit@example.test
+To: recipient@example.test
+Subject: Live audit Draft Alpha sent 1798277585984
+Message-ID: <draft-alpha-reset@example.test>
+X-Sender: audit@example.test
+Content-Type: text/plain; charset=US-ASCII;
+ format=flowed
+Content-Transfer-Encoding: 7bit
+
+Disposable live SMTP delivery from the Drafts result.

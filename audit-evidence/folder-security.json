@@ -1,0 +1,20 @@
+{
+  "xss": false,
+  "headers": [
+    [
+      "1Audit <img src=x onerror=window.auditFolderXss=1>",
+      "<td colspan=\"3\"><span class=\"aslabel_found\">1</span><span class=\"aslabel_folder\">Audit &lt;img src=x onerror=window.auditFolderXss=1&gt;</span></td>"
+    ]
+  ],
+  "folders": [
+    {
+      "folder": "Audit <img src=x onerror=window.auditFolderXss=1>",
+      "name": "Audit <img src=x onerror=window.auditFolderXss=1>",
+      "count": 1
+    }
+  ],
+  "domImages": 0,
+  "rows": [
+    "sender@example.test\nToday 09:22\nAudit <img src=x onerror=window.auditFolderXss=1>\nfolderprobe\n "
+  ]
+}

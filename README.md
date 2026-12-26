@@ -12,7 +12,7 @@
 ## Installation Instructions
 
 ### Composer
-In the root of your Roundcube root directory using a terminal, type `composer require texxasrulez/advanced_searh` and it will automatically install.
+In the root of your Roundcube directory, run `composer require texxasrulez/advanced_search` to install the plugin.
 
 ### FTP
 Download latest release from Github and upload via FTP to /roundcube_root/plugins/advanced_search.  
@@ -21,7 +21,7 @@ Add to Roundcube main config.inc.php in plugin array
 ### GIT
 * Clone the GitHub repository to 'advanced_search':
 
- >     git clone git://github.com/texxasrulez/roundcube-advanced-search.git advanced_search
+ >     git clone https://github.com/texxasrulez/advanced_search.git advanced_search
 
 * Change to the 'stable' branch:
 
@@ -39,12 +39,13 @@ Add to Roundcube main config.inc.php in plugin array
   This will give you a git-free copy of the stable branch.
 * Add advanced_search to $rcmail_config['plugins'] in your Roundcube config
 
-* To override defaults, copy the config-default.inc.php file to config.inc.php and modify
+* To override defaults, copy `config.inc.php.dist` to `config.inc.php` and modify it.
 
 ## Configuration
 
-* Available search criterias 
-* Targeted roundcube menu for the advanced search
+* Configure the available search criteria and the default Roundcube menu for the search button in `config.inc.php`.
+* The `LARGER` and `SMALLER` criteria accept bytes or sizes such as `1 KB`, `1.5 MB` and `2 GB`.
+* Folder headers and the folder column can be enabled independently in Settings → Advanced Search.
 
 :moneybag: **Donations** :moneybag:
 
@@ -65,13 +66,20 @@ Thanks and enjoy!
 * Gene Hawkins
 
 ## Versioning
-- `advanced_search` now keeps its canonical version in `advanced_search::PLUGIN_VERSION` inside `advanced_search.php`.
+- The current source version is `3.7.1`, defined by `advanced_search::PLUGIN_VERSION` in `advanced_search.php`.
 - `advanced_search::info()` exposes the plugin metadata array used for self-identification.
-- Development builds should use a `+dev` suffix such as `2.1.7+dev`.
-- Release builds should use a clean tagged version such as `2.1.7`.
+- Development builds may use a `+dev` suffix; release builds use a clean version without a suffix.
 
 For a release bump:
-1. Update `advanced_search::PLUGIN_VERSION` in `advanced_search.php` or run `sh scripts/bump-version.sh 2.1.7`.
+1. Update `advanced_search::PLUGIN_VERSION` and the PHP/JavaScript docblock versions.
 2. Update `CHANGELOG.md`.
 3. Create the matching release tag after verification.
+
+## Tests
+
+- `php tests/advanced_search_test.php` runs the standalone PHP regressions (no Roundcube installation or IMAP server is required).
+- `npm install --prefix tests && npm test --prefix tests` runs the JavaScript/jQuery UI regressions (Node.js 20.19.x, 22.12+ in the 22.x line, or 24+).
+- GitHub Actions runs the PHP regressions and syntax checks on PHP 7.4 and 8.2, and the JavaScript regressions on Node.js 22, for pull requests and pushes to `master`.
+
+The standalone tests use mocks for Roundcube and IMAP. See [AUDIT.md](AUDIT.md) for the disposable live Roundcube/IMAP and Chromium audit, screenshots, security findings and remaining staging limits.
 

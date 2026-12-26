@@ -1,0 +1,808 @@
+{
+  "login": {
+    "url": "http://127.0.0.1:8080/?_task=mail&_mbox=INBOX",
+    "rows": 10,
+    "token": true
+  },
+  "dialog": {
+    "visible": true,
+    "folders": [
+      [
+        "INBOX",
+        "Inbox"
+      ],
+      [
+        "Drafts",
+        "Drafts"
+      ],
+      [
+        "Sent",
+        "Sent"
+      ],
+      [
+        "Trash",
+        "Trash"
+      ],
+      [
+        "Archive",
+        "Archive"
+      ],
+      [
+        "all",
+        "All Folders"
+      ]
+    ],
+    "geometry": {
+      "x": 379,
+      "y": 325.578125,
+      "width": 682,
+      "height": 298.84375,
+      "viewport": 950
+    },
+    "styled": true
+  },
+  "search": {
+    "env": {
+      "search": "advanced_search_active_966201933814424f5e29a1f414e240c7",
+      "count": 26,
+      "page": 1,
+      "pages": 3,
+      "sort": "subject",
+      "order": "DESC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 12
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 2
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 12
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "101-INBOX",
+        "subject": "Zulu auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "112-Archive",
+        "subject": "Whiskey auditmail",
+        "folder": "Archive",
+        "header": "12Archive"
+      },
+      {
+        "uid": "111-Archive",
+        "subject": "Victor auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "110-Archive",
+        "subject": "Uniform auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "109-Archive",
+        "subject": "Tango auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "108-Archive",
+        "subject": "Sierra auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "107-Archive",
+        "subject": "Romeo auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "106-Archive",
+        "subject": "Quebec auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "105-Archive",
+        "subject": "Papa auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "104-Archive",
+        "subject": "Oscar auditmail",
+        "folder": "Archive",
+        "header": null
+      }
+    ]
+  },
+  "page2": {
+    "env": {
+      "search": "advanced_search_active_966201933814424f5e29a1f414e240c7",
+      "count": 26,
+      "page": 2,
+      "pages": 3,
+      "sort": "subject",
+      "order": "DESC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 12
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 2
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 12
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "103-Archive",
+        "subject": "November auditmail",
+        "folder": "Archive",
+        "header": "12Archive"
+      },
+      {
+        "uid": "102-Archive",
+        "subject": "Mike auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "101-Archive",
+        "subject": "Lima auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "112-INBOX",
+        "subject": "Kilo auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "111-INBOX",
+        "subject": "Juliet auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "110-INBOX",
+        "subject": "India auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "109-INBOX",
+        "subject": "Hotel auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "108-INBOX",
+        "subject": "Golf auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "107-INBOX",
+        "subject": "Foxtrot auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "106-INBOX",
+        "subject": "Echo auditmail",
+        "folder": "Inbox",
+        "header": null
+      }
+    ]
+  },
+  "page3": {
+    "env": {
+      "search": "advanced_search_active_966201933814424f5e29a1f414e240c7",
+      "count": 26,
+      "page": 3,
+      "pages": 3,
+      "sort": "subject",
+      "order": "DESC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 12
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 2
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 12
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "102-Drafts",
+        "subject": "Draft Bravo auditmail",
+        "folder": "Drafts",
+        "header": "2Drafts"
+      },
+      {
+        "uid": "112-Drafts",
+        "subject": "Draft Alpha auditmail",
+        "folder": "Drafts",
+        "header": null
+      },
+      {
+        "uid": "105-INBOX",
+        "subject": "Delta auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "104-INBOX",
+        "subject": "Charlie auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "103-INBOX",
+        "subject": "Bravo auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "102-INBOX",
+        "subject": "Alpha auditmail",
+        "folder": "Inbox",
+        "header": null
+      }
+    ]
+  },
+  "sort": {
+    "env": {
+      "search": "advanced_search_active_966201933814424f5e29a1f414e240c7",
+      "count": 26,
+      "page": 1,
+      "pages": 3,
+      "sort": "subject",
+      "order": "ASC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 12
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 2
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 12
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "102-INBOX",
+        "subject": "Alpha auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "103-INBOX",
+        "subject": "Bravo auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "104-INBOX",
+        "subject": "Charlie auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "105-INBOX",
+        "subject": "Delta auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "112-Drafts",
+        "subject": "Draft Alpha auditmail",
+        "folder": "Drafts",
+        "header": "2Drafts"
+      },
+      {
+        "uid": "102-Drafts",
+        "subject": "Draft Bravo auditmail",
+        "folder": "Drafts",
+        "header": null
+      },
+      {
+        "uid": "106-INBOX",
+        "subject": "Echo auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "107-INBOX",
+        "subject": "Foxtrot auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "108-INBOX",
+        "subject": "Golf auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "109-INBOX",
+        "subject": "Hotel auditmail",
+        "folder": "Inbox",
+        "header": null
+      }
+    ]
+  },
+  "sortReversed": {
+    "env": {
+      "search": "advanced_search_active_966201933814424f5e29a1f414e240c7",
+      "count": 26,
+      "page": 1,
+      "pages": 3,
+      "sort": "subject",
+      "order": "DESC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 12
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 2
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 12
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "101-INBOX",
+        "subject": "Zulu auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "112-Archive",
+        "subject": "Whiskey auditmail",
+        "folder": "Archive",
+        "header": "12Archive"
+      },
+      {
+        "uid": "111-Archive",
+        "subject": "Victor auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "110-Archive",
+        "subject": "Uniform auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "109-Archive",
+        "subject": "Tango auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "108-Archive",
+        "subject": "Sierra auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "107-Archive",
+        "subject": "Romeo auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "106-Archive",
+        "subject": "Quebec auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "105-Archive",
+        "subject": "Papa auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "104-Archive",
+        "subject": "Oscar auditmail",
+        "folder": "Archive",
+        "header": null
+      }
+    ]
+  },
+  "sortPage2": {
+    "env": {
+      "search": "advanced_search_active_966201933814424f5e29a1f414e240c7",
+      "count": 26,
+      "page": 2,
+      "pages": 3,
+      "sort": "subject",
+      "order": "DESC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 12
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 2
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 12
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "103-Archive",
+        "subject": "November auditmail",
+        "folder": "Archive",
+        "header": "12Archive"
+      },
+      {
+        "uid": "102-Archive",
+        "subject": "Mike auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "101-Archive",
+        "subject": "Lima auditmail",
+        "folder": "Archive",
+        "header": null
+      },
+      {
+        "uid": "112-INBOX",
+        "subject": "Kilo auditmail",
+        "folder": "Inbox",
+        "header": "12Inbox"
+      },
+      {
+        "uid": "111-INBOX",
+        "subject": "Juliet auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "110-INBOX",
+        "subject": "India auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "109-INBOX",
+        "subject": "Hotel auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "108-INBOX",
+        "subject": "Golf auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "107-INBOX",
+        "subject": "Foxtrot auditmail",
+        "folder": "Inbox",
+        "header": null
+      },
+      {
+        "uid": "106-INBOX",
+        "subject": "Echo auditmail",
+        "folder": "Inbox",
+        "header": null
+      }
+    ]
+  },
+  "saved": {
+    "options": [
+      "",
+      "<img src=x onerror=window.auditXss=1>"
+    ],
+    "xss": false,
+    "rendered": "26 messages found.\n\"<img src=x onerror=window.auditXss=1>\" has been saved",
+    "html": "<div class=\"confirmation content ui alert alert-success\" role=\"alert\"><i class=\"icon\"></i><span>26 messages found.</span></div><div class=\"confirmation content ui alert alert-success\" role=\"alert\"><i class=\"icon\"></i><span>\"&lt;img src=x onerror=window.auditXss=1&gt;\" has been saved</span></div>"
+  },
+  "security": {
+    "csrfStatus": 403,
+    "getSearchStatus": 200,
+    "getSearchRejected": true,
+    "getDeleteRejected": true,
+    "valueLimitRejected": true,
+    "folderInjectionRejected": true,
+    "continuationRejected": true,
+    "predicateStatus": 200,
+    "predicateNoMatch": true,
+    "commandStatus": 200,
+    "commandNoMatch": true,
+    "anonymousStatus": 200,
+    "anonymousLogin": true,
+    "anonymousBody": "{\"action\":\"plugin.save_search\",\"exec\":\"this.session_error(\\\"/?_task=login&_err=session\\\");\\n\"}",
+    "pathPreferenceSaved": true,
+    "pathPreferenceLoaded": true,
+    "pathPreferenceDeleted": true
+  },
+  "draftsSearch": {
+    "env": {
+      "search": "advanced_search_active_551a9588050eaafe73e36b3a8f621864",
+      "count": 1,
+      "page": 1,
+      "pages": 1,
+      "sort": "subject",
+      "order": "DESC",
+      "multifolder": true,
+      "folders": [
+        {
+          "folder": "Archive",
+          "name": "Archive",
+          "count": 0
+        },
+        {
+          "folder": "Drafts",
+          "name": "Drafts",
+          "count": 1
+        },
+        {
+          "folder": "INBOX",
+          "name": "Inbox",
+          "count": 0
+        },
+        {
+          "folder": "Sent",
+          "name": "Sent",
+          "count": 0
+        },
+        {
+          "folder": "Trash",
+          "name": "Trash",
+          "count": 0
+        }
+      ],
+      "showFolder": true,
+      "scope": "all"
+    },
+    "rows": [
+      {
+        "uid": "112-Drafts",
+        "subject": "Draft Alpha auditmail",
+        "folder": "Drafts",
+        "header": "1Drafts"
+      }
+    ]
+  },
+  "draftsCompose": {
+    "action": "compose",
+    "draft": "112",
+    "subject": "Draft Alpha auditmail",
+    "to": "audit@example.test,",
+    "body": "Audit message Draft Alpha from Drafts. The content includes searchable auditmail.\n",
+    "draftSave": "112"
+  },
+  "sent": {
+    "subject": "Live audit Draft Alpha sent 1798277585984",
+    "text": "Compose\nMail\nContacts\nSettings\nDark mode\nAbout\nLogout\naudit@example.test\nInbox\n6\nDrafts\n1\nSent\nTrash\nArchive\n6\nSelect\nOptions\nRefresh\naudit@example.test\n2026-12-02 12:00\nDraft Bravo auditmail\n \nMessages 1 to 1 of 1\nReply\nReply all\nForward\nDelete\nMark\nMore",
+    "url": "http://127.0.0.1:8080/?_task=mail&_mbox=Drafts",
+    "smtp": [
+      [
+        "1.eml",
+        false
+      ],
+      [
+        "2.eml",
+        false
+      ],
+      [
+        "3.eml",
+        false
+      ],
+      [
+        "4.eml",
+        false
+      ],
+      [
+        "5.eml",
+        false
+      ],
+      [
+        "6.eml",
+        false
+      ],
+      [
+        "7.eml",
+        false
+      ],
+      [
+        "8.eml",
+        true
+      ]
+    ]
+  },
+  "preferences": {
+    "fields": [
+      [
+        "_show_message_label_header",
+        "checkbox",
+        true,
+        "1"
+      ],
+      [
+        "_show_message_mbox_info",
+        "checkbox",
+        true,
+        "1"
+      ],
+      [
+        "button_display_option",
+        "select-one",
+        null,
+        "messagemenu"
+      ]
+    ],
+    "images": [
+      [
+        "plugins/advanced_search/skins/elastic/images/show_mbox_row.jpg",
+        true,
+        180
+      ],
+      [
+        "plugins/advanced_search/skins/elastic/images/show_mbox_col.jpg",
+        true,
+        180
+      ],
+      [
+        "plugins/advanced_search/skins/elastic/images/menu_location_a.jpg",
+        true,
+        177
+      ]
+    ]
+  },
+  "mobile": {
+    "x": 0,
+    "y": 0,
+    "width": 390,
+    "scrollWidth": 390,
+    "viewport": 390,
+    "contentHeight": 786,
+    "fieldVisible": true,
+    "fieldHit": true,
+    "closeVisible": true,
+    "topAction": "none"
+  },
+  "consoleErrors": [],
+  "httpErrors": []
+}
