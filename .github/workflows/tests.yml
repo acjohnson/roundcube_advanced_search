@@ -82,6 +82,17 @@ jobs:
         run: npm ci --prefix tests/live
       - name: Run live Roundcube and browser regressions
         run: npm run test:live --prefix tests/live
+      - name: Report live failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('tests/live/artifacts/failure.txt')
+          if path.exists():
+              message = '\n'.join(path.read_text().strip().splitlines()[:12])
+              message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::error::{message}')
+          PY
       - name: Upload live evidence
         if: always()
         uses: actions/upload-artifact@v4

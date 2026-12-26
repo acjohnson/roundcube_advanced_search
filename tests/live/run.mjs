@@ -121,6 +121,7 @@ async function main() {
     fs.mkdirSync(artifacts, { recursive: true });
     const systemPython = pythonCommand();
     const python = ensurePython(systemPython);
+    console.log('Python fixture dependencies ready.');
     const [imapPort, smtpPort, httpPort] = await ports(3);
     const root = await prepareRoundcube(systemPython, imapPort, smtpPort);
     const imap = service('imap', python, ['-u', '-c', 'from pymap.main import main; main()', '--host', '127.0.0.1', '--port', String(imapPort), 'dict', '--demo-user', 'audit@example.test', '--demo-password', 'auditpass']);

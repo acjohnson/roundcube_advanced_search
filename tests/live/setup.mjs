@@ -41,7 +41,8 @@ async function download(repository, commit, archive) {
             if (attempt < 3) await new Promise(resolve => setTimeout(resolve, attempt * 500));
         }
     }
-    throw new Error(`Could not download ${repository}@${commit}: ${lastError.message}`);
+    const cause = lastError.cause?.code || lastError.cause?.message;
+    throw new Error(`Could not download ${repository}@${commit}: ${lastError.message}${cause ? ` (${cause})` : ''}`);
 }
 
 async function source(entry) {
@@ -144,6 +145,7 @@ export async function prepareRoundcube(python, imapPort, smtpPort) {
         parallel(manifest.dependencies),
         source(manifest.publickey),
     ]);
+    console.log('Pinned sources ready; assembling Roundcube and Elastic assets.');
     fs.rmSync(runDir, { recursive: true, force: true });
     const root = path.join(runDir, 'roundcube');
     copy(base, root);
