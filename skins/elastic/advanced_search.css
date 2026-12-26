@@ -42,9 +42,14 @@
     white-space: nowrap;
 }
 
-#adsearch-popup .adv-search-and-or {
+#adsearch-popup .adv-search-table .adv-search-and-or {
     width: 4.5rem;
     white-space: nowrap;
+    vertical-align: top;
+}
+
+#adsearch-popup .adv-search-and-or select {
+    margin: .15rem 0;
 }
 
 #adsearch-popup .adv-search-folder-options,

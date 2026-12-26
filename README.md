@@ -50,6 +50,8 @@ Download the [fork's default-branch archive](https://github.com/acjohnson/roundc
 
 * Configure the available search criteria and the default Roundcube menu for the search button in `config.inc.php`.
 * The `LARGER` and `SMALLER` criteria accept bytes or sizes such as `1 KB`, `1.5 MB` and `2 GB`.
+* Use separate `Subject Contains` fields joined by `And` to require each term anywhere in the subject; a single field containing `ebay order` searches for that phrase. Subject searches use the same `HEADER SUBJECT` criterion as Roundcube's quick search.
+* Advanced Search defaults to the current folder; select `All Folders` to match a quick search configured to search everywhere.
 * Folder headers and the folder column can be enabled independently in Settings → Advanced Search.
 
 ## Credits and upstream donations

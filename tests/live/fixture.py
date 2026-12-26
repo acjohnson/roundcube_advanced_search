@@ -40,11 +40,13 @@ def connect(port):
     return client
 
 
-def append(client, folder, subject, identifier, index=0, flags=None, body=None):
+def append(client, folder, subject, identifier, index=0, flags=None, body=None, extra_subject=None):
     message = email.message.EmailMessage()
     message['From'] = ('Zed Sender' if index % 2 else 'Amy Sender') + ' <sender@example.test>'
     message['To'] = USER
     message['Subject'] = subject
+    if extra_subject is not None:
+        message.set_raw('Subject', extra_subject)
     message['Date'] = email.utils.format_datetime(datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=index))
     message['Message-ID'] = f'<{identifier}@example.test>'
     message.set_content(body or f'Audit message {subject} from {folder}. The content includes searchable auditmail.')
@@ -69,6 +71,17 @@ def seed(client):
     for index, (subject, identifier) in enumerate(ACTIONS.items()):
         append(client, 'INBOX', subject, identifier, index + 20, body=f'Disposable native-action fixture: {subject}.')
 
+    subject_probes = [
+        ('eBay order confirmation', 'subject-both', 'A subject search probe.'),
+        ('Order update from eBay', 'subject-reversed', 'A subject search probe.'),
+        ('eBay shipment', 'subject-ebay', 'A subject search probe.'),
+        ('Order confirmation', 'subject-order', 'A subject search probe.'),
+        ('Body only probe', 'subject-body', 'The words ebay and order occur only in the body.'),
+    ]
+    for index, (subject, identifier, body) in enumerate(subject_probes):
+        append(client, 'INBOX', subject, identifier, index + 30, body=body)
+    append(client, 'INBOX', 'eBay notice', 'subject-duplicate', 35, body='A duplicate subject header probe.', extra_subject='Order reference')
+
     status, response = client.create(mailbox(MALICIOUS_FOLDER))
     if status != 'OK':
         raise RuntimeError(f'Could not create security folder: {response!r}')
@@ -76,7 +89,7 @@ def seed(client):
     if status != 'OK':
         raise RuntimeError(f'Could not subscribe to security folder: {response!r}')
     append(client, MALICIOUS_FOLDER, 'folderprobe', 'folder-security', body='A disposable folder-name security probe.')
-    print('Seeded 26 search messages, 3 native-action messages and the folder-name probe.')
+    print('Seeded 26 search messages, 3 native-action messages, 6 subject probes and the folder-name probe.')
 
 
 def inspect(client):
