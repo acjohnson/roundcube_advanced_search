@@ -77,6 +77,42 @@
     min-width: 8rem;
     width: 13rem;
     max-width: 100%;
+    --advanced-search-autofill-background: #fff;
+    --advanced-search-autofill-color: #2c363a;
+    --advanced-search-autofill-focus-shadow: 0 0 0 0 transparent;
+}
+
+html.dark-mode #adsearch-popup input[name="filter-val"] {
+    --advanced-search-autofill-background: #21292c;
+    --advanced-search-autofill-color: #c5d1d3;
+}
+
+html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
+    --advanced-search-autofill-background: #2c373b;
+    --advanced-search-autofill-color: #e2e7e9;
+}
+
+#adsearch-popup input[name="filter-val"]:focus {
+    --advanced-search-autofill-focus-shadow: 0 0 0 .2rem rgba(55, 190, 255, .25);
+}
+
+/* Chrome paints autofill above normal backgrounds; cover it immediately without disabling suggestions. */
+#adsearch-popup input[name="filter-val"]:-webkit-autofill {
+    appearance: auto !important;
+    box-shadow: 0 0 0 1000px var(--advanced-search-autofill-background) inset, var(--advanced-search-autofill-focus-shadow) !important;
+    transition: border-color .15s ease-in-out;
+    -webkit-text-fill-color: var(--advanced-search-autofill-color) !important;
+    caret-color: var(--advanced-search-autofill-color);
+    outline-color: var(--advanced-search-autofill-color);
+}
+
+#adsearch-popup input[name="filter-val"]:autofill {
+    appearance: auto !important;
+    box-shadow: 0 0 0 1000px var(--advanced-search-autofill-background) inset, var(--advanced-search-autofill-focus-shadow) !important;
+    transition: border-color .15s ease-in-out;
+    -webkit-text-fill-color: var(--advanced-search-autofill-color) !important;
+    caret-color: var(--advanced-search-autofill-color);
+    outline-color: var(--advanced-search-autofill-color);
 }
 
 #adsearch-popup input[name="filter-val"][disabled] {

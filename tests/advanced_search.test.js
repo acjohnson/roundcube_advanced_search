@@ -248,6 +248,26 @@ test('dialog keeps Elastic styling and resizes without clipping mobile content',
     assert.equal(operatorSelect.style.getPropertyValue('margin-right'), '0px');
     const hint = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-hint');
     assert.equal(hint.style.getPropertyValue('font-size'), '0.875rem');
+    const rulesAll = Array.from(style.sheet.cssRules);
+    const baseInput = rulesAll.find(item => item.selectorText === '#adsearch-popup input[name="filter-val"]');
+    const darkInput = rulesAll.find(item => item.selectorText === 'html.dark-mode #adsearch-popup input[name="filter-val"]');
+    const darkFocus = rulesAll.find(item => item.selectorText === 'html.dark-mode #adsearch-popup input[name="filter-val"]:focus');
+    assert.equal(baseInput.style.getPropertyValue('--advanced-search-autofill-background'), '#fff');
+    assert.equal(darkInput.style.getPropertyValue('--advanced-search-autofill-background'), '#21292c');
+    assert.equal(darkFocus.style.getPropertyValue('--advanced-search-autofill-background'), '#2c373b');
+    for (const pseudo of [':-webkit-autofill', ':autofill']) {
+        const autofill = rulesAll.find(item => item.selectorText === '#adsearch-popup input[name="filter-val"]' + pseudo);
+        assert.ok(autofill, pseudo);
+        assert.ok(autofill.style.getPropertyValue('box-shadow').includes('inset'));
+        assert.ok(autofill.style.getPropertyValue('box-shadow').includes('--advanced-search-autofill-focus-shadow'));
+        assert.equal(autofill.style.getPropertyValue('appearance'), 'auto');
+        assert.equal(autofill.style.getPropertyValue('transition'), 'border-color .15s ease-in-out');
+        assert.equal(autofill.style.getPropertyValue('-webkit-text-fill-color'), 'var(--advanced-search-autofill-color)');
+        assert.equal(autofill.style.getPropertyValue('caret-color'), 'var(--advanced-search-autofill-color)');
+    }
+    assert.equal((css.match(/box-shadow: [^\n]+!important;/g) || []).length, 2);
+    assert.equal((css.match(/-webkit-text-fill-color: [^\n]+!important;/g) || []).length, 2);
+    assert.equal($('#adsearch-popup [name=filter-val]').attr('autocomplete'), undefined);
     const mobile = Array.from(style.sheet.cssRules).find(item => item.conditionText === 'screen and (max-width: 480px)');
     const rules = Array.from(mobile.cssRules);
     assert.equal(rules.find(item => item.selectorText === '.advanced_search_dialog .ui-dialog-content').style.getPropertyValue('max-height'), 'none');
