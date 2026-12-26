@@ -7,9 +7,12 @@
      * @author  Wilwert Claude
      * @author  Ludovicy Steve
      * @author  Chris Moules
-     * @website http://www.gms.lu
-	 * @author  Gene Hawkins
-     * @website https://www.genesworld.net
+     * @author  Gene Hawkins
+     * @author  Aaron Johnson
+     * @website https://github.com/acjohnson/roundcube_advanced_search
+     * @see     http://www.gms.lu
+     * @see     https://www.genesworld.net
+     * @see     https://github.com/texxasrulez/advanced_search
      */
 
     $.stack = {

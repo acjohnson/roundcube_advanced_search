@@ -274,6 +274,14 @@ function part($filter, $value = '', $method = 'and', $not = false, $excluded = f
 }
 
 try {
+    $composer = json_decode(file_get_contents(dirname(__DIR__) . '/composer.json'), true);
+    $info = advanced_search::info();
+    same('advanced_search', $info['name'], 'Roundcube plugin identifier remains stable');
+    same($composer['authors'][0]['name'], $info['vendor'], 'plugin vendor matches Composer author');
+    same($composer['homepage'], $info['uri'], 'plugin URI matches Composer homepage');
+    same($composer['license'], $info['license'], 'plugin license matches Composer');
+    same(advanced_search::PLUGIN_VERSION, $info['version'], 'plugin info exposes the source version');
+
     [$plugin] = plugin();
     same('SUBJECT "test"', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion');
     same('OR SUBJECT "a" BODY "b" HEADER FROM "x@example.com"', $plugin->get_search_query([

@@ -56,3 +56,37 @@ jobs:
         run: node --check advanced_search.js
       - name: Run JavaScript regressions
         run: npm test --prefix tests
+
+  live:
+    name: Live integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: tests/live/package-lock.json
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: tests/live/requirements.txt
+      - name: Install npm required by PHP WASM
+        run: npm install --global npm@11.16.0
+      - name: Install live test dependencies
+        run: npm ci --prefix tests/live
+      - name: Run live Roundcube and browser regressions
+        run: npm run test:live --prefix tests/live
+      - name: Upload live evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-integration
+          path: tests/live/artifacts/
+          if-no-files-found: warn
+          retention-days: 14

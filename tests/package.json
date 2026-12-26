@@ -2,7 +2,7 @@
   "name": "roundcube-advanced-search-tests",
   "private": true,
   "scripts": {
-    "test": "node --test advanced_search.test.js"
+    "test": "node --test advanced_search.test.js metadata.test.js"
   },
   "engines": {
     "node": "^20.19.0 || ^22.12.0 || >=24.0.0"

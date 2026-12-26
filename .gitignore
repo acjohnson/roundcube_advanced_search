@@ -4,3 +4,7 @@
 translate_locales.php
 config.inc.php
 /tests/node_modules/
+/tests/live/node_modules/
+/tests/live/.runtime/
+/tests/live/artifacts/
+/tests/live/__pycache__/

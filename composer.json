@@ -1,7 +1,7 @@
 {
   "name": "acjohnson/roundcube_advanced_search",
   "type": "roundcube-plugin",
-  "description": "Add Advanced Search Capabilities",
+  "description": "Advanced Search capabilities for Roundcube (Aaron Johnson's fork)",
   "keywords": ["search", "mail", "advanced"],
   "homepage": "https://github.com/acjohnson/roundcube_advanced_search",
   "support": {

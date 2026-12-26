@@ -1,0 +1,45 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const root = path.resolve(__dirname, '..');
+const fork = 'https://github.com/acjohnson/roundcube_advanced_search';
+const composer = JSON.parse(fs.readFileSync(path.join(root, 'composer.json'), 'utf8'));
+const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+
+test('Composer identifies this fork and its maintainer', () => {
+    assert.equal(composer.name, 'acjohnson/roundcube_advanced_search');
+    assert.ok(composer.description.includes("Aaron Johnson's fork"));
+    assert.equal(composer.homepage, fork);
+    assert.equal(composer.support.source, fork);
+    assert.equal(composer.support.issues, `${fork}/issues`);
+    assert.deepEqual(composer.authors[0], {
+        name: 'Aaron Johnson',
+        email: '1386238+acjohnson@users.noreply.github.com',
+        homepage: 'https://github.com/acjohnson',
+        role: 'Developer',
+    });
+});
+
+test('README installs this fork while preserving upstream attribution', () => {
+    const installation = readme.split('## Installation Instructions')[1].split('## Enable and configure')[0];
+    assert.ok(installation.includes(`composer config repositories.roundcube-advanced-search vcs ${fork}.git`));
+    assert.ok(installation.includes('composer require acjohnson/roundcube_advanced_search:dev-master'));
+    assert.ok(installation.includes(`git clone ${fork}.git advanced_search`));
+    assert.ok(installation.includes('git archive --format=tar --prefix=advanced_search/ master'));
+    assert.ok(!installation.includes('composer require texxasrulez/advanced_search'));
+    assert.ok(readme.includes('https://github.com/texxasrulez/advanced_search'));
+    assert.ok(readme.includes('donation links belong to the upstream maintainer'));
+});
+
+test('plugin docblocks use the fork URL without dropping original authors', () => {
+    for (const file of ['advanced_search.php', 'advanced_search.js']) {
+        const source = fs.readFileSync(path.join(root, file), 'utf8');
+        assert.ok(source.includes(`@website ${fork}`), file);
+        assert.ok(source.includes('@author  Aaron Johnson'), file);
+        assert.ok(source.includes('@author  Gene Hawkins'), file);
+    }
+});

@@ -1,44 +1,49 @@
 # Advanced Search Plugin for Roundcube
 
-[![Packagist Downloads](https://img.shields.io/packagist/dt/texxasrulez/advanced_search?style=plastic&logo=packagist&logoColor=white&label=Downloads&labelColor=blue&color=gold)](https://packagist.org/packages/texxasrulez/advanced_search)
-[![Packagist Version](https://img.shields.io/packagist/v/texxasrulez/advanced_search?style=plastic&logo=packagist&logoColor=white&label=Version&labelColor=blue&color=limegreen)](https://packagist.org/packages/texxasrulez/advanced_search)
-[![Github License](https://img.shields.io/github/license/texxasrulez/advanced_search?style=plastic&logo=github&label=License&labelColor=blue&color=coral)](https://github.com/texxasrulez/advanced_search/LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/texxasrulez/advanced_search?style=plastic&logo=github&label=Stars&labelColor=blue&color=deepskyblue)](https://github.com/texxasrulez/advanced_search/stargazers)
-[![GitHub Issues](https://img.shields.io/github/issues/texxasrulez/advanced_search?style=plastic&logo=github&label=Issues&labelColor=blue&color=aqua)](https://github.com/texxasrulez/advanced_search/issues)
-[![GitHub Contributors](https://img.shields.io/github/contributors/texxasrulez/advanced_search?style=plastic&logo=github&logoColor=white&label=Contributors&labelColor=blue&color=orchid)](https://github.com/texxasrulez/advanced_search/graphs/contributors)
-[![GitHub Forks](https://img.shields.io/github/forks/texxasrulez/advanced_search?style=plastic&logo=github&logoColor=white&label=Forks&labelColor=blue&color=darkorange)](https://github.com/texxasrulez/advanced_search/forks)
-[![Donate Paypal](https://img.shields.io/badge/Paypal-Money_Please!-blue.svg?style=plastic&labelColor=blue&color=forestgreen&logo=paypal)](https://www.paypal.me/texxasrulez)
+[![Tests](https://github.com/acjohnson/roundcube_advanced_search/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/acjohnson/roundcube_advanced_search/actions/workflows/tests.yml)
+[![GitHub License](https://img.shields.io/github/license/acjohnson/roundcube_advanced_search?style=plastic&logo=github&label=License&labelColor=blue&color=coral)](https://github.com/acjohnson/roundcube_advanced_search/blob/master/LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/acjohnson/roundcube_advanced_search?style=plastic&logo=github&label=Stars&labelColor=blue&color=deepskyblue)](https://github.com/acjohnson/roundcube_advanced_search/stargazers)
+[![GitHub Contributors](https://img.shields.io/github/contributors/acjohnson/roundcube_advanced_search?style=plastic&logo=github&logoColor=white&label=Contributors&labelColor=blue&color=orchid)](https://github.com/acjohnson/roundcube_advanced_search/graphs/contributors)
+[![GitHub Forks](https://img.shields.io/github/forks/acjohnson/roundcube_advanced_search?style=plastic&logo=github&logoColor=white&label=Forks&labelColor=blue&color=darkorange)](https://github.com/acjohnson/roundcube_advanced_search/forks)
+
+This is Aaron Johnson's fork of [Gene Hawkins's Advanced Search plugin](https://github.com/texxasrulez/advanced_search). The Composer package is `acjohnson/roundcube_advanced_search`; Roundcube still uses `advanced_search` as the plugin directory and configuration name.
 
 ## Installation Instructions
 
-### Composer
-In the root of your Roundcube directory, run `composer require texxasrulez/advanced_search` to install the plugin.
+### Composer (this fork)
 
-### FTP
-Download latest release from Github and upload via FTP to /roundcube_root/plugins/advanced_search.  
-Add to Roundcube main config.inc.php in plugin array  
+From the root of your Roundcube installation, register this fork as a VCS repository and install its default branch:
 
-### GIT
-* Clone the GitHub repository to 'advanced_search':
+```sh
+composer config repositories.roundcube-advanced-search vcs https://github.com/acjohnson/roundcube_advanced_search.git
+composer require acjohnson/roundcube_advanced_search:dev-master
+```
 
- >     git clone https://github.com/texxasrulez/advanced_search.git advanced_search
+The VCS repository is required unless the fork package is published on Packagist. The upstream package `texxasrulez/advanced_search` is a different package; do not use it to install this fork.
 
-* Change to the 'stable' branch:
+### Git
 
- >     cd advanced_search
- >     git checkout -b stable origin/stable
+Clone this fork into Roundcube's `plugins` directory under the plugin name `advanced_search`:
 
-## Install
+```sh
+cd /path/to/roundcube/plugins
+git clone https://github.com/acjohnson/roundcube_advanced_search.git advanced_search
+```
 
-* Place the 'advanced_search' plugin folder into the plugins directory of Roundcube.
-* If using git and not wanting all the '.git' repository data in your live webmail:
+The default branch is `master`. From a separate checkout (outside the live plugin directory), export a copy without `.git` data:
 
- >     cd advanced_search
- >     git archive --format=tar --prefix=advanced_search/ stable | tar -x -C /path/to/roundcube/plugins/
+```sh
+cd advanced_search
+git archive --format=tar --prefix=advanced_search/ master | tar -x -C /path/to/roundcube/plugins/
+```
 
-  This will give you a git-free copy of the stable branch.
-* Add advanced_search to $rcmail_config['plugins'] in your Roundcube config
+### FTP / archive
 
+Download the [fork's default-branch archive](https://github.com/acjohnson/roundcube_advanced_search/archive/refs/heads/master.zip), extract it, and place it at `/path/to/roundcube/plugins/advanced_search`.
+
+## Enable and configure
+
+* Add `advanced_search` to `$config['plugins']` in Roundcube's `config/config.inc.php`.
 * To override defaults, copy `config.inc.php.dist` to `config.inc.php` and modify it.
 
 ## Configuration
@@ -47,23 +52,19 @@ Add to Roundcube main config.inc.php in plugin array
 * The `LARGER` and `SMALLER` criteria accept bytes or sizes such as `1 KB`, `1.5 MB` and `2 GB`.
 * Folder headers and the folder column can be enabled independently in Settings → Advanced Search.
 
-:moneybag: **Donations** :moneybag:
-
-If you use this plugin and would like to show your appreciation by buying me a cup of coffee, I surely would appreciate it. A regular cup of Joe is sufficient, but a Starbucks Coffee would be better ... \
-Zelle (Zelle is integrated within many major banks Mobile Apps by default) - Just send to texxasrulez at yahoo dot com \
-No Zelle in your banks mobile app, no problem, just click [Paypal](https://paypal.me/texxasrulez?locale.x=en_US) and I can make a Starbucks run ...
-
-I forked this long since updated plugin that I personally love and will try to keep it alive.
-
-Thanks and enjoy!
-
-## Credits
+## Credits and upstream donations
 
 * Wilwert Claude
 * Ludovicy Steve
 * Moules Chris
 * [Global Media Systems](http://www.gms.lu)
-* Gene Hawkins
+* [Gene Hawkins](https://github.com/texxasrulez), original fork maintainer and author of the [upstream project](https://github.com/texxasrulez/advanced_search)
+* [Aaron Johnson](https://github.com/acjohnson), maintainer of this fork
+
+The following donation links belong to the upstream maintainer, Gene Hawkins, not this fork:
+
+* Zelle: `texxasrulez` at `yahoo dot com`
+* [PayPal](https://paypal.me/texxasrulez?locale.x=en_US)
 
 ## Versioning
 - The current source version is `3.7.1`, defined by `advanced_search::PLUGIN_VERSION` in `advanced_search.php`.
@@ -78,8 +79,13 @@ For a release bump:
 ## Tests
 
 - `php tests/advanced_search_test.php` runs the standalone PHP regressions (no Roundcube installation or IMAP server is required).
-- `npm install --prefix tests && npm test --prefix tests` runs the JavaScript/jQuery UI regressions (Node.js 20.19.x, 22.12+ in the 22.x line, or 24+).
-- GitHub Actions runs the PHP regressions and syntax checks on PHP 7.4 and 8.2, and the JavaScript regressions on Node.js 22, for pull requests and pushes to `master`.
+- `npm ci --prefix tests && npm test --prefix tests` runs the JavaScript/jQuery UI and fork-metadata regressions (Node.js 20.19.x, 22.12+ in the 22.x line, or 24+).
+- `npm ci --prefix tests/live && npm run test:live --prefix tests/live` runs the repeatable live suite. It requires Python 3.11+ and Linux; the npm package pins Node 24.18.0 and Chromium 131 (npm 11.16+ is recommended). It starts disposable Roundcube 1.7.7 (PHP WASM/SQLite), PyMap IMAP and an SMTP capture server, seeds mail, and runs Playwright. No Docker, native PHP, Composer, or external mail account is required.
+- GitHub Actions runs the standalone PHP/JavaScript checks and the live suite for pull requests and pushes to `master`. The live job uploads its report, screenshots and service logs as `live-integration` artifacts, including on failure.
 
-The standalone tests use mocks for Roundcube and IMAP. See [AUDIT.md](AUDIT.md) for the disposable live Roundcube/IMAP and Chromium audit, screenshots, security findings and remaining staging limits.
+The live suite writes generated output to `tests/live/artifacts/` and caches downloaded sources in `tests/live/.runtime/`; both are ignored by Git. It uses synthetic mail and never sends external SMTP. Initial setup downloads pinned sources from GitHub and dependencies from npm/PyPI. See [AUDIT.md](AUDIT.md) for the audit, security findings and remaining staging limits.
+
+## License metadata
+
+The inherited repository contains a license discrepancy: [LICENSE](LICENSE) is GNU AGPL v3, while `composer.json` and the plugin's existing source declarations say GPL v3. This fork has not changed those license terms.
 

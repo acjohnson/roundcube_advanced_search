@@ -7,7 +7,11 @@
  * @author  Wilwert Claude
  * @author  Ludovicy Steve
  * @author  Chris Moules
- * @website http://www.gms.lu
+ * @author  Gene Hawkins
+ * @author  Aaron Johnson
+ * @website https://github.com/acjohnson/roundcube_advanced_search
+ * @see     http://www.gms.lu
+ * @see     https://github.com/texxasrulez/advanced_search
  */
 
 class advanced_search extends rcube_plugin
@@ -18,10 +22,10 @@ class advanced_search extends rcube_plugin
     const SEARCH_REQUEST = 'advanced_search_active';
     const PLUGIN_INFO = array(
         'name' => 'advanced_search',
-        'vendor' => 'Gene Hawkins',
+        'vendor' => 'Aaron Johnson',
         'version' => self::PLUGIN_VERSION,
         'license' => 'GPL-3.0',
-        'uri' => 'https://github.com/texxasrulez/advanced_search',
+        'uri' => 'https://github.com/acjohnson/roundcube_advanced_search',
     );
 
     public static function info(): array
