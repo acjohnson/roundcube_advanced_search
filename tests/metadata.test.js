@@ -11,7 +11,7 @@ const composer = JSON.parse(fs.readFileSync(path.join(root, 'composer.json'), 'u
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
 
 test('Composer identifies this fork and its maintainer', () => {
-    assert.equal(composer.name, 'acjohnson/roundcube_advanced_search');
+    assert.equal(composer.name, 'acjohnson/advanced_search');
     assert.ok(composer.description.includes("Aaron Johnson's fork"));
     assert.equal(composer.homepage, fork);
     assert.equal(composer.support.source, fork);
@@ -24,13 +24,23 @@ test('Composer identifies this fork and its maintainer', () => {
     });
 });
 
+test('Composer package suffix matches the Roundcube plugin directory and entry point', () => {
+    assert.equal(composer.type, 'roundcube-plugin');
+    const pluginName = composer.name.split('/')[1].replaceAll('-', '_');
+    assert.equal(pluginName, 'advanced_search');
+    assert.ok(fs.existsSync(path.join(root, `${pluginName}.php`)));
+    assert.ok(readme.includes(`plugins/${pluginName}`));
+    assert.ok(readme.includes(`$config['plugins']`));
+});
+
 test('README installs this fork while preserving upstream attribution', () => {
     const installation = readme.split('## Installation Instructions')[1].split('## Enable and configure')[0];
     assert.ok(installation.includes(`composer config repositories.roundcube-advanced-search vcs ${fork}.git`));
-    assert.ok(installation.includes('composer require acjohnson/roundcube_advanced_search:dev-master'));
+    assert.ok(installation.includes('composer require acjohnson/advanced_search:dev-master'));
     assert.ok(installation.includes(`git clone ${fork}.git advanced_search`));
     assert.ok(installation.includes('git archive --format=tar --prefix=advanced_search/ master'));
     assert.ok(!installation.includes('composer require texxasrulez/advanced_search'));
+    assert.ok(!installation.includes('composer require acjohnson/roundcube_advanced_search'));
     assert.ok(readme.includes('https://github.com/texxasrulez/advanced_search'));
     assert.ok(readme.includes('donation links belong to the upstream maintainer'));
 });

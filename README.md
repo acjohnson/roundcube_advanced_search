@@ -6,7 +6,7 @@
 [![GitHub Contributors](https://img.shields.io/github/contributors/acjohnson/roundcube_advanced_search?style=plastic&logo=github&logoColor=white&label=Contributors&labelColor=blue&color=orchid)](https://github.com/acjohnson/roundcube_advanced_search/graphs/contributors)
 [![GitHub Forks](https://img.shields.io/github/forks/acjohnson/roundcube_advanced_search?style=plastic&logo=github&logoColor=white&label=Forks&labelColor=blue&color=darkorange)](https://github.com/acjohnson/roundcube_advanced_search/forks)
 
-This is Aaron Johnson's fork of [Gene Hawkins's Advanced Search plugin](https://github.com/texxasrulez/advanced_search). The Composer package is `acjohnson/roundcube_advanced_search`; Roundcube still uses `advanced_search` as the plugin directory and configuration name.
+This is Aaron Johnson's fork of [Gene Hawkins's Advanced Search plugin](https://github.com/texxasrulez/advanced_search). The Composer package is `acjohnson/advanced_search`; Roundcube installs it in `plugins/advanced_search` and uses `advanced_search` as the configuration name. The GitHub repository is named `roundcube_advanced_search`, but that is not the Composer package name.
 
 ## Installation Instructions
 
@@ -16,7 +16,7 @@ From the root of your Roundcube installation, register this fork as a VCS reposi
 
 ```sh
 composer config repositories.roundcube-advanced-search vcs https://github.com/acjohnson/roundcube_advanced_search.git
-composer require acjohnson/roundcube_advanced_search:dev-master
+composer require acjohnson/advanced_search:dev-master
 ```
 
 The VCS repository is required unless the fork package is published on Packagist. The upstream package `texxasrulez/advanced_search` is a different package; do not use it to install this fork.

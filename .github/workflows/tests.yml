@@ -26,7 +26,10 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: mbstring
+          tools: composer:v2
           coverage: none
+      - name: Validate Composer metadata
+        run: composer validate --no-check-publish
       - name: Lint PHP files
         run: |
           set -euo pipefail
