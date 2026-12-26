@@ -9,6 +9,7 @@ All notable changes to `advanced_search` should be documented in this file.
 - Restore folder headers and folder-column preferences without interfering with list navigation or selection; improve the Elastic dialog (including mobile resizing and controls) and handle interrupted or incomplete searches.
 - Correct installation and configuration documentation, align the docblock versions with `3.7.1`, and add standalone PHP and JavaScript regressions.
 - Identify the fork consistently in Composer, runtime metadata and README installation/credits; add repeatable live Roundcube/IMAP/SMTP/Chromium regressions and CI artifact upload.
+- Correct the Composer package name to `acjohnson/advanced_search` so it resolves from the fork and Roundcube installs it in `plugins/advanced_search`.
 
 ## [2.1.7] - 2026-04-11
 
