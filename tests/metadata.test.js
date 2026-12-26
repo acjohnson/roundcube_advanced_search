@@ -54,6 +54,13 @@ test('Git archives embed the deployed revision without hardcoding it', () => {
     assert.ok(readme.includes('composer show acjohnson/advanced_search'));
 });
 
+test('subject search guidance distinguishes native sender and subject fields', () => {
+    const labels = fs.readFileSync(path.join(root, 'localization/en_US.inc'), 'utf8');
+    assert.match(labels, /subject_search_hint.*Subject Contains searches only the subject.*From by default/);
+    assert.ok(readme.includes('**From** `ebay` **And** **Subject Contains** `order`'));
+    assert.ok(readme.includes('Subject and From'));
+});
+
 test('plugin docblocks use the fork URL without dropping original authors', () => {
     for (const file of ['advanced_search.php', 'advanced_search.js']) {
         const source = fs.readFileSync(path.join(root, file), 'utf8');

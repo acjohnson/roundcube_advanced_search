@@ -40,9 +40,9 @@ def connect(port):
     return client
 
 
-def append(client, folder, subject, identifier, index=0, flags=None, body=None, extra_subject=None):
+def append(client, folder, subject, identifier, index=0, flags=None, body=None, extra_subject=None, sender=None):
     message = email.message.EmailMessage()
-    message['From'] = ('Zed Sender' if index % 2 else 'Amy Sender') + ' <sender@example.test>'
+    message['From'] = sender or ('Zed Sender' if index % 2 else 'Amy Sender') + ' <sender@example.test>'
     message['To'] = USER
     message['Subject'] = subject
     if extra_subject is not None:
@@ -81,6 +81,8 @@ def seed(client):
     for index, (subject, identifier, body) in enumerate(subject_probes):
         append(client, 'INBOX', subject, identifier, index + 30, body=body)
     append(client, 'INBOX', 'eBay notice', 'subject-duplicate', 35, body='A duplicate subject header probe.', extra_subject='Order reference')
+    append(client, 'Archive', 'Order confirmed', 'sender-archive', 36, body='A sender-only search probe.', sender='eBay <orders@ebay.com>')
+    append(client, 'INBOX', 'Order received', 'sender-inbox', 37, body='A sender-only search probe.', sender='eBay <orders@ebay.com>')
 
     status, response = client.create(mailbox(MALICIOUS_FOLDER))
     if status != 'OK':
@@ -89,7 +91,7 @@ def seed(client):
     if status != 'OK':
         raise RuntimeError(f'Could not subscribe to security folder: {response!r}')
     append(client, MALICIOUS_FOLDER, 'folderprobe', 'folder-security', body='A disposable folder-name security probe.')
-    print('Seeded 26 search messages, 3 native-action messages, 6 subject probes and the folder-name probe.')
+    print('Seeded 26 search messages, 3 native-action messages, 8 subject/sender probes and the folder-name probe.')
 
 
 def inspect(client):
@@ -103,7 +105,7 @@ def inspect(client):
             raise RuntimeError(f'Could not search {folder!r}: {data!r}')
         messages = []
         for uid in data[0].split():
-            status, parts = client.uid('fetch', uid, '(FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT MESSAGE-ID)])')
+            status, parts = client.uid('fetch', uid, '(FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT FROM MESSAGE-ID)])')
             if status != 'OK':
                 raise RuntimeError(f'Could not fetch {folder!r} UID {uid!r}: {parts!r}')
             headers = b''
@@ -117,6 +119,7 @@ def inspect(client):
             messages.append({
                 'uid': uid.decode(),
                 'subject': str(parsed.get('Subject', '')),
+                'from': str(parsed.get('From', '')),
                 'messageId': str(parsed.get('Message-ID', '')),
                 'flags': flags.group(1).decode().split() if flags else [],
             })

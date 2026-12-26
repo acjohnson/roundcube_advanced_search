@@ -754,7 +754,7 @@ class advanced_search extends rcube_plugin
             html::tag(
                 'form',
                 ['method' => 'post', 'action' => '#'],
-                $layout_table->show()
+                $layout_table->show() . html::tag('p', ['class' => 'adv-search-hint'], rcube::Q($this->gettext('subject_search_hint')))
             )
         );
     }

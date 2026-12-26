@@ -94,6 +94,11 @@
     margin: .15rem .25rem .15rem 0;
 }
 
+#adsearch-popup .adv-search-hint {
+    margin: .75rem .25rem 0;
+    font-size: .875rem;
+}
+
 #adsearch-popup button:focus-visible,
 #adsearch-popup input:focus-visible,
 #adsearch-popup select:focus-visible {
