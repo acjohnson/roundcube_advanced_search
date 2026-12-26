@@ -45,6 +45,15 @@ test('README installs this fork while preserving upstream attribution', () => {
     assert.ok(readme.includes('donation links belong to the upstream maintainer'));
 });
 
+test('Git archives embed the deployed revision without hardcoding it', () => {
+    const attributes = fs.readFileSync(path.join(root, '.gitattributes'), 'utf8');
+    const archival = fs.readFileSync(path.join(root, '.git_archival.txt'), 'utf8');
+    assert.match(attributes, /^\/\.git_archival\.txt export-subst$/m);
+    assert.equal(archival.trim(), 'commit: $Format:%H$');
+    assert.ok(readme.includes('Settings → About'));
+    assert.ok(readme.includes('composer show acjohnson/advanced_search'));
+});
+
 test('plugin docblocks use the fork URL without dropping original authors', () => {
     for (const file of ['advanced_search.php', 'advanced_search.js']) {
         const source = fs.readFileSync(path.join(root, file), 'utf8');

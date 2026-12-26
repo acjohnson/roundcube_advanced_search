@@ -11,6 +11,7 @@ All notable changes to `advanced_search` should be documented in this file.
 - Identify the fork consistently in Composer, runtime metadata and README installation/credits; add repeatable live Roundcube/IMAP/SMTP/Chromium regressions and CI artifact upload.
 - Correct the Composer package name to `acjohnson/advanced_search` so it resolves from the fork and Roundcube installs it in `plugins/advanced_search`.
 - Align Elastic And/Or controls with the field dropdown and use Roundcube's native `HEADER SUBJECT` search semantics for subject criteria.
+- Show the installed Git commit's short hash beside the plugin version on Roundcube's About screen for Git, archive and Composer deployments.
 
 ## [2.1.7] - 2026-04-11
 

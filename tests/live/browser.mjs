@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { chromiumArgs, prepareChromium } from './chromium.mjs';
+import { fixtureRevision } from './setup.mjs';
 
 const liveDir = path.dirname(fileURLToPath(import.meta.url));
 const maliciousFolder = 'Audit <img src=x onerror=window.auditFolderXss=1>';
@@ -449,6 +450,22 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.waitForLoadState('networkidle');
             await page.reload({ waitUntil: 'networkidle' });
             assert.equal(await page.locator('#_show_message_label_header').isChecked(), true);
+        });
+
+        await step('Roundcube About shows the installed short Git revision', async () => {
+            await page.goto(base + '/?_task=settings&_action=about', { waitUntil: 'networkidle' });
+            const row = page.locator('#pluginlist tr').filter({ hasText: 'advanced_search' });
+            await row.waitFor({ state: 'visible' });
+            report.aboutVersion = {
+                name: (await row.locator('td').nth(0).innerText()).trim(),
+                version: (await row.locator('td').nth(1).innerText()).trim(),
+                source: await row.locator('td').nth(3).locator('a').getAttribute('href'),
+            };
+            assert.deepEqual(report.aboutVersion, {
+                name: 'advanced_search', version: `3.7.1+${fixtureRevision.slice(0, 7)}`,
+                source: 'https://github.com/acjohnson/roundcube_advanced_search',
+            });
+            await shot('about-version');
         });
 
         await step('mobile Elastic dialog is visible and usable', async () => {

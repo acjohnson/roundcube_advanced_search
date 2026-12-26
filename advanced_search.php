@@ -20,6 +20,7 @@ class advanced_search extends rcube_plugin
     
     const PLUGIN_VERSION = '3.7.1';
     const SEARCH_REQUEST = 'advanced_search_active';
+    const PLUGIN_PACKAGE = 'acjohnson/advanced_search';
     const PLUGIN_INFO = array(
         'name' => 'advanced_search',
         'vendor' => 'Aaron Johnson',
@@ -30,7 +31,116 @@ class advanced_search extends rcube_plugin
 
     public static function info(): array
     {
-        return self::PLUGIN_INFO;
+        $info = self::PLUGIN_INFO;
+        $roots = [dirname(__DIR__, 2)];
+        if (defined('RCUBE_INSTALL_PATH')) { $roots[] = RCUBE_INSTALL_PATH; }
+        if (defined('INSTALL_PATH')) { $roots[] = INSTALL_PATH; }
+        $revision = self::deployed_revision(__DIR__, array_unique($roots));
+        if ($revision !== null) {
+            $info['version'] .= '+' . substr($revision, 0, 7);
+        }
+        return $info;
+    }
+
+    private static function deployed_revision($directory, array $composer_roots = [])
+    {
+        // Prefer the checkout itself, then an archive's embedded ID, then Composer's installed reference.
+        return self::git_revision($directory) ?? self::archive_revision($directory) ?? self::composer_revision($composer_roots);
+    }
+
+    private static function revision_hash($value)
+    {
+        if (!is_string($value)) { return null; }
+        $value = trim($value);
+        return preg_match('/\A[0-9a-f]{7,64}\z/i', $value) ? strtolower($value) : null;
+    }
+
+    private static function revision_file($file)
+    {
+        return is_file($file) && is_readable($file) ? @file_get_contents($file, false, null, 0, 4096) : false;
+    }
+
+    private static function git_path($base, $path)
+    {
+        $path = str_replace('\\', '/', $path);
+        return preg_match('~\A(?:/|[A-Za-z]:/)~', $path) ? $path : $base . '/' . $path;
+    }
+
+    private static function git_revision($directory)
+    {
+        $git = $directory . '/.git';
+        if (is_file($git)) {
+            $data = self::revision_file($git);
+            if ($data === false || !preg_match('/\Agitdir: (.+)\z/', trim($data), $matches)) { return null; }
+            $git = self::git_path($directory, $matches[1]);
+        }
+        $head = self::revision_file($git . '/HEAD');
+        if ($head === false) { return null; }
+        $head = trim($head);
+        if (($hash = self::revision_hash($head)) !== null) { return $hash; }
+        if (!preg_match('#\Aref: (refs/[^\x00-\x20\x7F~^:?*\[\\\\]+)\z#', $head, $matches)) { return null; }
+        $ref = $matches[1];
+        if (strpos($ref, '/.') !== false || strpos($ref, '..') !== false || strpos($ref, '//') !== false || strpos($ref, '@{') !== false || substr($ref, -1) === '.' || substr($ref, -1) === '/') { return null; }
+
+        $common = $git;
+        $data = self::revision_file($git . '/commondir');
+        if ($data !== false && trim($data) !== '') { $common = self::git_path($git, trim($data)); }
+        foreach (array_unique([$git, $common]) as $base) {
+            $data = self::revision_file($base . '/' . $ref);
+            if ($data !== false && ($hash = self::revision_hash(trim($data))) !== null) { return $hash; }
+        }
+        foreach (array_unique([$common, $git]) as $base) {
+            $file = $base . '/packed-refs';
+            if (!is_file($file) || !is_readable($file) || !($handle = @fopen($file, 'r'))) { continue; }
+            while (($line = fgets($handle, 4096)) !== false) {
+                $parts = explode(' ', rtrim($line, "\r\n"), 2);
+                if (count($parts) === 2 && $parts[1] === $ref && ($hash = self::revision_hash($parts[0])) !== null) {
+                    fclose($handle);
+                    return $hash;
+                }
+            }
+            fclose($handle);
+        }
+        return null;
+    }
+
+    private static function archive_revision($directory)
+    {
+        $data = self::revision_file($directory . '/.git_archival.txt');
+        return $data !== false && preg_match('/\Acommit: (\S+)\z/', trim($data), $matches) ? self::revision_hash($matches[1]) : null;
+    }
+
+    private static function composer_revision(array $roots)
+    {
+        foreach (array_unique($roots) as $root) {
+            foreach (['vendor/composer/installed.json', 'composer.lock'] as $file) {
+                $path = rtrim($root, '/\\') . '/' . $file;
+                if (!is_file($path) || !is_readable($path)) { continue; }
+                $data = json_decode(@file_get_contents($path), true);
+                if (!is_array($data)) { continue; }
+                $lists = isset($data['packages']) || isset($data['packages-dev'])
+                    ? [$data['packages'] ?? [], $data['packages-dev'] ?? []] : [$data];
+                foreach ($lists as $list) {
+                    if (!is_array($list)) { continue; }
+                    foreach ($list as $package) {
+                        if (!is_array($package) || ($package['name'] ?? null) !== self::PLUGIN_PACKAGE) { continue; }
+                        $keys = ($package['installation-source'] ?? null) === 'dist' ? ['dist', 'source'] : ['source', 'dist'];
+                        foreach ($keys as $key) {
+                            $hash = self::revision_hash($package[$key]['reference'] ?? null);
+                            if ($hash !== null) { return $hash; }
+                        }
+                    }
+                }
+            }
+        }
+        if (class_exists('Composer\\InstalledVersions') && is_callable(['Composer\\InstalledVersions', 'getReference'])) {
+            try {
+                return self::revision_hash(\Composer\InstalledVersions::getReference(self::PLUGIN_PACKAGE));
+            } catch (\Throwable $e) {
+                // Composer may throw when the plugin is not installed in this project.
+            }
+        }
+        return null;
     }
 
     /**

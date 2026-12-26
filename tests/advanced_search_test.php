@@ -276,6 +276,24 @@ function part($filter, $value = '', $method = 'and', $not = false, $excluded = f
 {
     return ['filter' => $filter, 'filter-val' => $value, 'method' => $method, 'not' => $not, 'excluded' => $excluded];
 }
+function revision_call($method, ...$args)
+{
+    $reflection = new ReflectionMethod(advanced_search::class, $method);
+    $reflection->setAccessible(true);
+    return $reflection->invoke(null, ...$args);
+}
+function revision_fixture($path, $contents)
+{
+    if (!is_dir(dirname($path))) { mkdir(dirname($path), 0777, true); }
+    file_put_contents($path, $contents);
+}
+function remove_revision_fixture($directory)
+{
+    if (!is_dir($directory)) { return; }
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($files as $file) { $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname()); }
+    rmdir($directory);
+}
 
 try {
     $composer = json_decode(file_get_contents(dirname(__DIR__) . '/composer.json'), true);
@@ -284,7 +302,70 @@ try {
     same($composer['authors'][0]['name'], $info['vendor'], 'plugin vendor matches Composer author');
     same($composer['homepage'], $info['uri'], 'plugin URI matches Composer homepage');
     same($composer['license'], $info['license'], 'plugin license matches Composer');
-    same(advanced_search::PLUGIN_VERSION, $info['version'], 'plugin info exposes the source version');
+    same($composer['name'], advanced_search::PLUGIN_PACKAGE, 'revision lookup uses the Composer package name');
+    truth($info['version'] === advanced_search::PLUGIN_VERSION || preg_match('/\A' . preg_quote(advanced_search::PLUGIN_VERSION, '/') . '\+[0-9a-f]{7}\z/', $info['version']) === 1, 'plugin info exposes the source version and optional short revision');
+    $installed_revision = revision_call('deployed_revision', dirname(__DIR__), [dirname(__DIR__, 2)]);
+    same(advanced_search::PLUGIN_VERSION . ($installed_revision !== null ? '+' . substr($installed_revision, 0, 7) : ''), $info['version'], 'plugin info uses the deployed revision');
+    same(advanced_search::PLUGIN_VERSION, advanced_search::PLUGIN_INFO['version'], 'base version remains unchanged');
+
+    $fixture = sys_get_temp_dir() . '/roundcube-advanced-search-revision-' . bin2hex(random_bytes(6));
+    $hash_a = 'abcdef1234567890abcdef1234567890abcdef12';
+    $hash_b = '1234567890abcdef1234567890abcdef12345678';
+    $hash_c = 'fedcba9876543210fedcba9876543210fedcba98';
+    try {
+        $checkout = $fixture . '/checkout';
+        $composer_root = $fixture . '/roundcube';
+        revision_fixture($checkout . '/.git/HEAD', "ref: refs/heads/master\n");
+        revision_fixture($checkout . '/.git/refs/heads/master', "$hash_a\n");
+        revision_fixture($checkout . '/.git_archival.txt', "commit: $hash_b\n");
+        revision_fixture($composer_root . '/vendor/composer/installed.json', json_encode(['packages' => [
+            ['name' => 'other/plugin', 'source' => ['reference' => $hash_a]],
+            ['name' => $composer['name'], 'source' => ['reference' => $hash_c]],
+        ]]));
+        same($hash_a, revision_call('git_revision', $checkout), 'Git loose branch ref');
+        same($hash_a, revision_call('deployed_revision', $checkout, [$composer_root]), 'Git checkout takes priority over archive and Composer metadata');
+        revision_fixture($checkout . '/.git/HEAD', strtoupper($hash_b) . "\n");
+        same($hash_b, revision_call('git_revision', $checkout), 'detached Git HEAD is normalized');
+        revision_fixture($checkout . '/.git/HEAD', "ref: refs/heads/packed\n");
+        revision_fixture($checkout . '/.git/packed-refs', "# pack-refs with: peeled\n$hash_a refs/heads/other\n$hash_b refs/heads/packed\n^$hash_c\n");
+        same($hash_b, revision_call('git_revision', $checkout), 'Git packed refs are resolved');
+        revision_fixture($checkout . '/.git/HEAD', "ref: refs/heads/../../outside\n");
+        same(null, revision_call('git_revision', $checkout), 'Git ref traversal is rejected');
+        revision_fixture($checkout . '/.git/HEAD', "ref: refs/heads/not-found\n");
+        same(null, revision_call('git_revision', $checkout), 'missing Git ref is ignored');
+
+        $worktree = $fixture . '/worktree';
+        revision_fixture($worktree . '/.git', "gitdir: .git-metadata/worktrees/feature\n");
+        revision_fixture($worktree . '/.git-metadata/worktrees/feature/HEAD', "ref: refs/heads/master\n");
+        revision_fixture($worktree . '/.git-metadata/worktrees/feature/commondir', "../..\n");
+        revision_fixture($worktree . '/.git-metadata/refs/heads/master', "$hash_c\n");
+        same($hash_c, revision_call('git_revision', $worktree), 'Git worktree or submodule gitdir and commondir');
+
+        $archive = $fixture . '/archive';
+        revision_fixture($archive . '/.git_archival.txt', 'commit: $Format:%H$' . "\n");
+        same(null, revision_call('archive_revision', $archive), 'unexpanded Git archive marker is ignored');
+        revision_fixture($archive . '/.git_archival.txt', "commit: $hash_b\n");
+        same($hash_b, revision_call('archive_revision', $archive), 'Git archive substitution');
+        same($hash_b, revision_call('deployed_revision', $archive, [$composer_root]), 'archive revision takes priority over stale Composer metadata');
+        revision_fixture($archive . '/.git_archival.txt', "commit: dev-master\n");
+        same(null, revision_call('archive_revision', $archive), 'invalid archive revision is ignored');
+        same($hash_c, revision_call('deployed_revision', $archive, [$composer_root]), 'Composer is used when Git and archive are unavailable');
+
+        revision_fixture($composer_root . '/vendor/composer/installed.json', json_encode([
+            ['name' => $composer['name'], 'installation-source' => 'dist', 'source' => ['reference' => $hash_a], 'dist' => ['reference' => $hash_b]],
+        ]));
+        same($hash_b, revision_call('composer_revision', [$composer_root]), 'Composer 1 flat metadata prefers the installed dist reference');
+        revision_fixture($composer_root . '/vendor/composer/installed.json', '{invalid');
+        revision_fixture($composer_root . '/composer.lock', json_encode(['packages' => [], 'packages-dev' => [
+            ['name' => $composer['name'], 'source' => ['reference' => $hash_a]],
+        ]]));
+        same($hash_a, revision_call('composer_revision', [$composer_root]), 'Composer lock dev package fallback');
+        revision_fixture($composer_root . '/composer.lock', json_encode(['packages' => [['name' => $composer['name'], 'source' => ['reference' => 'dev-master']]]]));
+        same(null, revision_call('composer_revision', [$composer_root]), 'invalid Composer reference is ignored');
+        same(null, revision_call('deployed_revision', $fixture . '/missing', []), 'no revision remains unknown');
+    } finally {
+        remove_revision_fixture($fixture);
+    }
 
     [$plugin] = plugin();
     same('HEADER SUBJECT test', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion uses native subject header search');

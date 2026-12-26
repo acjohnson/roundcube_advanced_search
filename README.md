@@ -70,8 +70,11 @@ The following donation links belong to the upstream maintainer, Gene Hawkins, no
 
 ## Versioning
 - The current source version is `3.7.1`, defined by `advanced_search::PLUGIN_VERSION` in `advanced_search.php`.
-- `advanced_search::info()` exposes the plugin metadata array used for self-identification.
-- Development builds may use a `+dev` suffix; release builds use a clean version without a suffix.
+- `advanced_search::info()` exposes the plugin metadata used by Roundcube for self-identification.
+- The source version may use a `+dev` suffix for development and a clean version for releases; an installed Git hash is appended separately when available.
+- Roundcube's **Settings → About** lists `advanced_search` with a short Git commit suffix when available, for example `3.7.1+2b86823`. The suffix is generated from the installed revision; it does not require a release bump or tag.
+- Git checkouts (including worktrees/submodules) use the plugin checkout's `HEAD`. Git/GitHub archives use an embedded commit ID. Composer installs without Git metadata use the package's installed reference or `composer.lock`. If none is available, the base version alone is shown.
+- To inspect the exact full commit on a Git checkout: `git -C plugins/advanced_search rev-parse HEAD`. For Composer: `composer show acjohnson/advanced_search` (look for `source`/`dist`), or inspect `composer.lock`. `dev-master` is a moving branch name, not a revision; `composer update acjohnson/advanced_search` updates it to the latest commit.
 
 For a release bump:
 1. Update `advanced_search::PLUGIN_VERSION` and the PHP/JavaScript docblock versions.

@@ -16,6 +16,7 @@ export const runtimeDir = path.join(liveDir, '.runtime');
 export const cacheDir = path.join(runtimeDir, 'cache');
 export const runDir = path.join(runtimeDir, 'run');
 export const manifest = JSON.parse(fs.readFileSync(path.join(liveDir, 'dependencies.json'), 'utf8'));
+export const fixtureRevision = '0123456789abcdef0123456789abcdef01234567';
 
 function copy(source, destination) {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -153,10 +154,15 @@ export async function prepareRoundcube(python, imapPort, smtpPort) {
         copy(dependencies[index], path.join(root, 'vendor', manifest.dependencies[index].path));
     }
     copy(path.join(liveDir, 'autoload.php'), path.join(root, 'vendor', 'autoload.php'));
-    for (const item of ['advanced_search.php', 'advanced_search.js', 'config.inc.php.dist', 'composer.json', 'LICENSE', 'localization', 'skins']) {
+    for (const item of ['advanced_search.php', 'advanced_search.js', 'config.inc.php.dist', 'composer.json', 'LICENSE', '.git_archival.txt', 'localization', 'skins']) {
         copy(path.join(repoRoot, item), path.join(root, 'plugins', 'advanced_search', item));
     }
     if (fs.existsSync(path.join(repoRoot, 'images'))) copy(path.join(repoRoot, 'images'), path.join(root, 'plugins', 'advanced_search', 'images'));
+    // The live fixture has no plugin .git directory; model a Composer dist install.
+    fs.mkdirSync(path.join(root, 'vendor', 'composer'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'vendor', 'composer', 'installed.json'), JSON.stringify({ packages: [
+        { name: 'acjohnson/advanced_search', 'installation-source': 'dist', dist: { reference: fixtureRevision } },
+    ] }));
     for (const directory of ['db', 'logs', 'temp']) fs.mkdirSync(path.join(root, directory), { recursive: true });
     fs.writeFileSync(path.join(root, 'config', 'config.inc.php'), config(root, imapPort, smtpPort));
     await assets(root, publickey);

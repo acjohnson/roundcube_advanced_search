@@ -1,0 +1,2 @@
+# Embed the commit ID in Git and GitHub archives (not in working checkouts).
+/.git_archival.txt export-subst
