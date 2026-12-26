@@ -15,7 +15,7 @@
     $labels['mailbox_info_in_results'] = 'Show mailbox title as column';
     $labels['display_in_messagemenu'] = 'in message menu';
     $labels['display_in_toolbar'] = 'as button in toolbar';
-	$lables['search'] = 'Search';
+	$labels['search'] = 'Search';
     $labels['show_advanced_search'] = 'Show advanced search';
     $labels['saved_searches'] = 'Saved searches';
     $labels['save_the_search'] = 'Save this search';
@@ -52,3 +52,11 @@
     $labels['name'] = 'Name';
     $labels['save'] = 'Save';
     $labels['mbox'] = 'Folder';
+    $labels['searchcriteria'] = 'Search criterion';
+    $labels['searchoperator'] = 'Combine with the previous criterion';
+    $labels['searchvalue'] = 'Search value';
+    $labels['size_hint'] = 'Bytes or a size such as 1 MB';
+    $labels['emptysearch'] = 'Enter at least one search criterion.';
+    $labels['invalidcriteria'] = 'Check the search criteria and values.';
+    $labels['searchnameempty'] = 'Enter a name for this search.';
+    $labels['searchnotfound'] = 'The saved search could not be found.';

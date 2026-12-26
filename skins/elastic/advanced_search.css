@@ -7,3 +7,174 @@
 .menu a.advanced_search:before {
     content: "\f00e";
 }
+
+.advanced_search_dialog .saved_searches {
+    margin: 0 0 .75rem;
+}
+
+.advanced_search_dialog .saved_searches label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    margin: 0;
+}
+
+.advanced_search_dialog .saved_searches select {
+    min-width: 12rem;
+    max-width: 100%;
+}
+
+#adsearch-popup .adv-search-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 .35rem;
+}
+
+#adsearch-popup .adv-search-table td {
+    padding: .2rem .25rem;
+    vertical-align: middle;
+}
+
+#adsearch-popup .adv-search-top-action,
+#adsearch-popup .adv-search-bottom-action {
+    width: 1%;
+    white-space: nowrap;
+}
+
+#adsearch-popup .adv-search-and-or {
+    width: 4.5rem;
+    white-space: nowrap;
+}
+
+#adsearch-popup .adv-search-folder-options,
+#adsearch-popup .adv-search-fields,
+#adsearch-popup .adv-search-secondary-actions {
+    width: 100%;
+}
+
+#adsearch-popup .adv-search-folder-options > *,
+#adsearch-popup .adv-search-fields > * {
+    margin: .15rem .25rem .15rem 0;
+}
+
+#adsearch-popup .adv-search-folder-options label,
+#adsearch-popup .adv-search-fields label {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    margin-bottom: 0;
+    white-space: nowrap;
+}
+
+#adsearch-popup input[name="filter-val"] {
+    display: inline-block;
+    min-width: 8rem;
+    width: 13rem;
+    max-width: 100%;
+}
+
+#adsearch-popup input[name="filter-val"][disabled] {
+    display: none;
+}
+
+#adsearch-popup select[name="folder"],
+#adsearch-popup select[name="filter"] {
+    width: auto;
+    min-width: 8rem;
+    max-width: 100%;
+}
+
+#adsearch-popup .adv-search-secondary-actions input {
+    margin: .15rem .25rem .15rem 0;
+}
+
+#adsearch-popup button:focus-visible,
+#adsearch-popup input:focus-visible,
+#adsearch-popup select:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.advanced-search-save label {
+    display: block;
+    margin: 0;
+}
+
+.advanced-search-save input {
+    display: block;
+    width: 100%;
+    margin-top: .3rem;
+}
+
+.listing tbody tr.aslabel_mbox td {
+    width: 100%;
+    flex: 1;
+    padding: .3rem .5rem;
+    font-weight: bold;
+    border-top: 1px solid currentColor;
+    border-bottom: 1px solid currentColor;
+    pointer-events: none;
+}
+
+.listing tbody tr.aslabel_mbox .aslabel_found {
+    display: inline-block;
+    min-width: 2em;
+    margin-right: .5rem;
+    text-align: center;
+    border-radius: .75rem;
+    background: rgba(127, 127, 127, .2);
+}
+
+@media screen and (max-width: 640px) {
+    .advanced_search_dialog .ui-dialog-content {
+        overflow-x: hidden;
+    }
+
+    #adsearch-popup .adv-search-table,
+    #adsearch-popup .adv-search-table tbody,
+    #adsearch-popup .adv-search-table tr,
+    #adsearch-popup .adv-search-table td {
+        display: block;
+        width: 100%;
+    }
+
+    #adsearch-popup .adv-search-table tr {
+        margin-bottom: .5rem;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-top-action {
+        display: none;
+    }
+
+    #adsearch-popup .adv-search-and-or:empty {
+        display: none;
+    }
+
+    #adsearch-popup .adv-search-fields > * {
+        display: inline-block;
+        margin-right: .5rem;
+    }
+
+    #adsearch-popup input[name="filter-val"],
+    #adsearch-popup select[name="folder"],
+    #adsearch-popup select[name="filter"] {
+        width: 100%;
+    }
+}
+
+@media screen and (max-width: 480px) {
+    .advanced_search_dialog.ui-dialog {
+        left: 0 !important;
+    }
+
+    .advanced_search_dialog .ui-dialog-content {
+        max-height: none !important;
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    .advanced_search_dialog.ui-dialog .ui-dialog-titlebar-close {
+        display: block !important;
+    }
+}

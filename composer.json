@@ -1,18 +1,19 @@
 {
-  "name": "texxasrulez/advanced_search",
+  "name": "acjohnson/roundcube_advanced_search",
   "type": "roundcube-plugin",
-  "description": "Add Advanced Search Capabilities",
+  "description": "Advanced Search capabilities for Roundcube (Aaron Johnson's fork)",
   "keywords": ["search", "mail", "advanced"],
-  "homepage": "https://github.com/texxasrulez/advanced_search",
+  "homepage": "https://github.com/acjohnson/roundcube_advanced_search",
   "support": {
-    "issues": "https://github.com/texxasrulez/advanced_search/issues",
-    "source": "https://github.com/texxasrulez/advanced_search"
+    "issues": "https://github.com/acjohnson/roundcube_advanced_search/issues",
+    "source": "https://github.com/acjohnson/roundcube_advanced_search"
   },
   "license": "GPL-3.0",
   "authors": [
     {
-      "name": "Gene Hawkins",
-      "email": "texxasrulez@yahoo.com",
+      "name": "Aaron Johnson",
+      "email": "1386238+acjohnson@users.noreply.github.com",
+      "homepage": "https://github.com/acjohnson",
       "role": "Developer"
     }
   ],

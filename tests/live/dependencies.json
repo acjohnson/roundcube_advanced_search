@@ -1,0 +1,42 @@
+{
+  "roundcube": {
+    "repository": "roundcube/roundcubemail",
+    "ref": "1.7.7",
+    "commit": "3b774bc6272db5eeb680a802d83eb75d86a6fbb6"
+  },
+  "dependencies": [
+    { "repository": "pear/pear-core-minimal", "ref": "v1.10.15", "commit": "ce0adade8b97561656ace07cdaac4751c271ea8c", "path": "pear/pear-core-minimal" },
+    { "repository": "pear/Auth_SASL", "ref": "v1.2.0", "commit": "ebf4c2c5ea190b283229f8443b866ccf34422471", "path": "pear/auth_sasl" },
+    { "repository": "pear/Mail_Mime", "ref": "1.10.11", "commit": "d4fb9ce61201593d0f8c6db629c45e29c3409c14", "path": "pear/mail_mime" },
+    { "repository": "pear/Net_SMTP", "ref": "1.12.0", "commit": "c8c4c2bc37e950165d8f8c4235948cd7bfa3a79d", "path": "pear/net_smtp" },
+    { "repository": "pear/Net_Socket", "ref": "v1.2.2", "commit": "bbe6a12bb4f7059dba161f6ddd43f369c0ec8d09", "path": "pear/net_socket" },
+    { "repository": "pear/Net_URL2", "ref": "v2.2.2", "commit": "07fd055820dbf466ee3990abe96d0e40a8791f9d", "path": "pear/net_url2" },
+    { "repository": "pear/PEAR_Exception", "ref": "v1.0.2", "commit": "b14fbe2ddb0b9f94f5b24cf08783d599f776fff0", "path": "pear/pear_exception" },
+    { "repository": "pear/Console_Getopt", "ref": "v1.4.3", "commit": "a41f8d3e668987609178c7c4a9fe48fecac53fa0", "path": "pear/console_getopt" },
+    { "repository": "symfony/deprecation-contracts", "ref": "v3.6.0", "commit": "63afe740e99a13ba87ec199bb07bbdee937a5b62", "path": "symfony/deprecation-contracts" },
+    { "repository": "symfony/polyfill-php80", "ref": "v1.33.0", "commit": "0cc9dd0f17f61d8131e7df6b84bd344899fe2608", "path": "symfony/polyfill-php80" },
+    { "repository": "thephpleague/config", "ref": "v1.2.0", "commit": "754b3604fb2984c71f4af4a9cbe7b57f346ec1f3", "path": "league/config" },
+    { "repository": "php-fig/event-dispatcher", "ref": "1.0.0", "commit": "dbefd12671e8a14ec7f180cab83036ed26714bb0", "path": "psr/event-dispatcher" },
+    { "repository": "DASPRiD/Enum", "ref": "1.0.6", "commit": "8dfd07c6d2cf31c8da90c53b83c026c7696dda90", "path": "dasprid/enum" },
+    { "repository": "guzzle/guzzle", "ref": "7.10.0", "commit": "b51ac707cfa420b7bfd4e4d5e510ba8008e822b4", "path": "guzzlehttp/guzzle" },
+    { "repository": "guzzle/promises", "ref": "2.3.0", "commit": "481557b130ef3790cf82b713667b43030dc9c957", "path": "guzzlehttp/promises" },
+    { "repository": "guzzle/psr7", "ref": "2.8.0", "commit": "21dc724a0583619cd1652f673303492272778051", "path": "guzzlehttp/psr7" },
+    { "repository": "php-fig/http-message", "ref": "2.0", "commit": "402d35bcb92c70c026d1a6a9883f06b2ead23d71", "path": "psr/http-message" },
+    { "repository": "php-fig/http-client", "ref": "1.0.3", "commit": "bb5906edc1c324c9a05aa0873d40117941e5fa90", "path": "psr/http-client" },
+    { "repository": "php-fig/http-factory", "ref": "1.1.0", "commit": "2b4765fddfe3b508ac62f829e852b1501d3f6e8a", "path": "psr/http-factory" },
+    { "repository": "ralouphie/getallheaders", "ref": "3.0.3", "commit": "120b605dfeb996808c31b6477290a714d356e822", "path": "ralouphie/getallheaders" },
+    { "repository": "Masterminds/html5-php", "ref": "2.9.0", "commit": "f5ac2c0b0a2eefca70b2ce32a5809992227e75a6", "path": "masterminds/html5" },
+    { "repository": "mlocati/ip-lib", "ref": "1.22.0", "commit": "4e40ffd3bf9989db19403d89c4d8be44b87b8a91", "path": "mlocati/ip-lib" },
+    { "repository": "symfony/polyfill-php84", "ref": "v1.33.0", "commit": "d8ced4d875142b6a7426000426b8abc631d6b191", "path": "symfony/polyfill-php84" },
+    { "repository": "symfony/polyfill-php85", "ref": "v1.33.0", "commit": "d4e5fcd4ab3d998ab16c0db48e6cbb9a01993f91", "path": "symfony/polyfill-php85" },
+    { "repository": "thephpleague/commonmark", "ref": "2.7.0", "commit": "6fbb36d44824ed4091adbcf4c7d4a3923cdb3405", "path": "league/commonmark" },
+    { "repository": "Bacon/BaconQrCode", "ref": "v3.0.0", "commit": "510de6eca6248d77d31b339d62437cc995e2fb41", "path": "bacon/bacon-qr-code" },
+    { "repository": "roundcube/rtf-html-php", "ref": "v2.1", "commit": "7b488113e6fe2fccd84643e5121070fe7f335cb2", "path": "roundcube/rtf-html-php" }
+  ],
+  "publickey": {
+    "repository": "diafygi/publickeyjs",
+    "ref": "0e011cb1",
+    "commit": "0e011cb18907a1adc0313aa92e69cd8858e1ef66",
+    "file": "publickey.js"
+  }
+}

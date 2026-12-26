@@ -1,0 +1,538 @@
+<?php
+
+// Standalone regression tests for the plugin's Roundcube integration points.
+// Run with: php tests/advanced_search_test.php
+
+if (!defined('RCUBE_CHARSET')) { define('RCUBE_CHARSET', 'UTF-8'); }
+
+class rcube_plugin
+{
+    public $api;
+    public $ID = 'advanced_search';
+    protected $home;
+
+    public function __construct($api = null)
+    {
+        $this->api = $api;
+        $this->home = dirname(__DIR__);
+    }
+
+    public function gettext($key) { return $key; }
+    public function load_config($file = 'config.inc.php') { return $file === 'config.inc.php.dist'; }
+    public function local_skin_path() { return 'skins/elastic'; }
+    public function include_stylesheet($file) {}
+    public function include_script($file) {}
+    public function add_texts($dir, $client = false) {}
+    public function add_hook($name, $callback) {}
+    public function register_action($name, $callback) {}
+    public function url($path) { return $path; }
+}
+
+class rcube
+{
+    public static function Q($value) { return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+}
+
+class rcube_utils
+{
+    const INPUT_GET = 1;
+    const INPUT_POST = 2;
+    const INPUT_GPC = 3;
+
+    public static function get_input_value($key, $source, $allow_html = false)
+    {
+        $value = null;
+        if (($source & self::INPUT_GET) && isset($_GET[$key])) { $value = $_GET[$key]; }
+        if (($source & self::INPUT_POST) && isset($_POST[$key])) { $value = $_POST[$key]; }
+        return $value;
+    }
+
+    public static function get_input_string($key, $source, $allow_html = false)
+    {
+        $value = self::get_input_value($key, $source, $allow_html);
+        return is_string($value) ? $value : '';
+    }
+
+    public static function rep_specialchars_output($value) { return rcube::Q($value); }
+}
+
+class rcube_imap_generic
+{
+    public static function escape($value, $force_quotes = false)
+    {
+        if (preg_match('/[\r\n\x00\x80-\xFF]/', $value)) {
+            return '{' . strlen($value) . "}\r\n" . $value;
+        }
+        return '"' . addcslashes($value, '\\"') . '"';
+    }
+}
+
+class TestConfig
+{
+    public $values = [];
+    public function get($key, $default = null) { return $this->values[$key] ?? $default; }
+    public function set($key, $value) { $this->values[$key] = $value; }
+}
+
+class TestOutput
+{
+    public $env = [];
+    public $commands = [];
+    public $messages = [];
+    public function set_env($key, $value) { $this->env[$key] = $value; }
+    public function get_env($key) { return $this->env[$key] ?? null; }
+    public function command($name, ...$args) { $this->commands[] = [$name, $args]; }
+    public function show_message($message, $type = 'notice', $vars = null) { $this->messages[] = [$message, $type, $vars]; }
+    public function send() { throw new TestResponse(); }
+}
+
+class TestResponse extends Exception {}
+
+class TestUser
+{
+    public $prefs = [];
+    public $save_calls = [];
+    public $fail = false;
+    public function get_prefs() { return $this->prefs; }
+    public function save_prefs($prefs)
+    {
+        $this->save_calls[] = $prefs;
+        if ($this->fail) { return false; }
+        $this->prefs = array_replace($this->prefs, $prefs);
+        return true;
+    }
+}
+
+class TestResult
+{
+    public $multi = false;
+    public $incomplete = false;
+    public $sets = [];
+    public $folder;
+    public $count;
+    public $message_count;
+
+    public function __construct($folder, $count = 0, $multi = false)
+    {
+        $this->folder = $folder;
+        $this->count = $count;
+        $this->multi = $multi;
+    }
+
+    public function count() { return $this->count; }
+    public function count_messages() { return $this->message_count ?? $this->count; }
+    public function get_parameters($key) { return $key === 'MAILBOX' ? $this->folder : null; }
+}
+
+class TestStorage
+{
+    public $folder = 'INBOX';
+    public $threading = false;
+    public $pagesize = 50;
+    public $page = 1;
+    public $search_set = null;
+    public $search_calls = [];
+    public $refresh_calls = 0;
+    public $list_calls = [];
+    public $folders = ['INBOX', 'Archive'];
+    public $result = null;
+    public $refresh_result = null;
+
+    public function get_folder() { return $this->folder; }
+    public function set_folder($folder) { $this->folder = $folder; }
+    public function get_threading() { return $this->threading; }
+    public function set_threading($threading) { $this->threading = $threading; }
+    public function get_pagesize() { return $this->pagesize; }
+    public function set_page($page) { $this->page = $page; }
+    public function get_page() { return $this->page; }
+    public function get_search_set() { return $this->search_set; }
+    public function set_search_set($set)
+    {
+        $this->search_set = $set;
+        if (!empty($set[1]->multi)) { $this->threading = false; }
+    }
+    public function search($folders, $query, $charset, $sort)
+    {
+        $this->search_calls[] = [$folders, $query, $charset, $sort];
+        $result = $this->result ?: new TestResult(is_array($folders) ? $folders[0] : $folders, 2, is_array($folders) && count($folders) > 1);
+        $this->set_search_set([$query, $result, $charset, $sort, false]);
+        return $result;
+    }
+    public function refresh_search()
+    {
+        $this->refresh_calls++;
+        if ($this->refresh_result) { $this->search_set[1] = $this->refresh_result; }
+        return $this->search_set;
+    }
+    public function list_messages($folder, $page, $sort, $order)
+    {
+        $this->list_calls[] = [$folder, $page, $sort, $order];
+        return [];
+    }
+    public function list_folders_subscribed($root = '', $name = '*', $filter = null, $rights = null, $skip_sort = false)
+    {
+        return $this->folders;
+    }
+    public function get_hierarchy_delimiter() { return '/'; }
+    public function count($folder, $mode) { return 10; }
+    public function get_error_code() { return null; }
+}
+
+class rcmail_action_mail_index
+{
+    public static $lists = [];
+    public static function sort_column() { return $_SESSION['sort_col'] ?? 'date'; }
+    public static function sort_order() { return $_SESSION['sort_order'] ?? 'DESC'; }
+    public static function list_pagetitle() {}
+    public static function get_messagecount_text($count, $page = null) { return $count . ':' . $page; }
+    public static function js_message_list($headers, $insert = false, $cols = null) { self::$lists[] = [$headers, $insert, $cols]; }
+    public static function localize_foldername($folder, $full = false) { return $folder; }
+    public static function display_server_error() {}
+}
+
+class rcmail
+{
+    private static $instance;
+    public $config;
+    public $output;
+    public $user;
+    public $storage;
+    public $task = 'mail';
+    public $action = '';
+
+    public function __construct()
+    {
+        $this->config = new TestConfig();
+        $this->output = new TestOutput();
+        $this->user = new TestUser();
+        $this->storage = new TestStorage();
+    }
+
+    public static function get_instance() { return self::$instance ?: (self::$instance = new self()); }
+    public static function reset() { self::$instance = new self(); return self::$instance; }
+    public function get_storage() { return $this->storage; }
+    public function gettext($key) { return $key; }
+}
+
+require dirname(__DIR__) . '/advanced_search.php';
+
+$tests = 0;
+function same($expected, $actual, $message)
+{
+    global $tests;
+    $tests++;
+    if ($expected !== $actual) {
+        throw new RuntimeException($message . ': expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
+    }
+}
+function truth($value, $message) { same(true, (bool) $value, $message); }
+function property($object, $name, $value)
+{
+    $property = new ReflectionProperty($object, $name);
+    $property->setAccessible(true);
+    $property->setValue($object, $value);
+}
+function response($callback)
+{
+    try { $callback(); } catch (TestResponse $e) { return; }
+    throw new RuntimeException('Expected an AJAX response');
+}
+function command($output, $name)
+{
+    foreach ($output->commands as $command) {
+        if ($command[0] === $name) { return $command[1]; }
+    }
+    return null;
+}
+function plugin()
+{
+    $rc = rcmail::reset();
+    $rc->config->values = [
+        'date_format' => 'Y-m-d',
+        'drafts_mbox' => 'Drafts',
+        'list_cols' => ['subject'],
+        'advanced_search_display_options' => [],
+    ];
+    $plugin = new advanced_search();
+    property($plugin, 'rc', $rc);
+    property($plugin, 'config', [
+        'criteria' => array_fill_keys(['SUBJECT', 'BODY', 'HEADER FROM', 'SEEN', 'DELETED', 'SINCE', 'LARGER', 'SMALLER', 'FLAGGED'], ''),
+        'flag_criteria' => ['SEEN', 'DELETED', 'FLAGGED'],
+        'date_criteria' => ['SINCE'],
+        'size_criteria' => ['LARGER', 'SMALLER'],
+        'email_criteria' => ['HEADER FROM'],
+        'target_menu' => 'messagemenu',
+    ]);
+    property($plugin, 'i18n_strings', ['has_been_saved' => 'has been saved', 'has_been_deleted' => 'has been deleted']);
+    $_GET = $_POST = $_REQUEST = $_SESSION = [];
+    rcmail_action_mail_index::$lists = [];
+    return [$plugin, $rc];
+}
+function part($filter, $value = '', $method = 'and', $not = false, $excluded = false)
+{
+    return ['filter' => $filter, 'filter-val' => $value, 'method' => $method, 'not' => $not, 'excluded' => $excluded];
+}
+
+try {
+    $composer = json_decode(file_get_contents(dirname(__DIR__) . '/composer.json'), true);
+    $info = advanced_search::info();
+    same('advanced_search', $info['name'], 'Roundcube plugin identifier remains stable');
+    same($composer['authors'][0]['name'], $info['vendor'], 'plugin vendor matches Composer author');
+    same($composer['homepage'], $info['uri'], 'plugin URI matches Composer homepage');
+    same($composer['license'], $info['license'], 'plugin license matches Composer');
+    same(advanced_search::PLUGIN_VERSION, $info['version'], 'plugin info exposes the source version');
+
+    [$plugin] = plugin();
+    same('SUBJECT "test"', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion');
+    same('OR SUBJECT "a" BODY "b" HEADER FROM "x@example.com"', $plugin->get_search_query([
+        part('SUBJECT', 'a'), part('BODY', 'b', 'or'), part('HEADER FROM', 'x@example.com'),
+    ]), 'OR group followed by implicit AND');
+    same('OR SUBJECT "a" (OR BODY "b" SUBJECT "c")', $plugin->get_search_query([
+        part('SUBJECT', 'a'), part('BODY', 'b', 'or'), part('SUBJECT', 'c', 'or'),
+    ]), 'OR chain grouping');
+    same('NOT SEEN', $plugin->get_search_query([part('SEEN', '', 'and', true)]), 'negated flag');
+    same('NOT UNDELETED', $plugin->get_search_query([part('DELETED')]), 'explicit deleted search');
+    same('UNDELETED', $plugin->get_search_query([part('DELETED', '', 'and', true)]), 'negated deleted search');
+    same('SINCE "26-Dec-2026"', $plugin->get_search_query([part('SINCE', '2026-12-26')]), 'strict date');
+    same('SINCE "03-Feb-2026"', $plugin->get_search_query([part('SINCE', '2026-2-3')]), 'unpadded date');
+    same('SINCE "03-Feb-2026"', $plugin->get_search_query([part('SINCE', ' 2026-02-03 ')]), 'trimmed date');
+    same(0, $plugin->get_search_query([part('SINCE', '2026-02-30')]), 'invalid date');
+    same('LARGER 1572864', $plugin->get_search_query([part('LARGER', '1.5 MB')]), 'size units');
+    same('SMALLER 1024', $plugin->get_search_query([part('SMALLER', '1KB')]), 'compact size unit');
+    same(0, $plugin->get_search_query([part('LARGER', '1.1 B')]), 'fractional byte');
+    same(0, $plugin->get_search_query([part('LARGER', '5G')]), 'IMAP size overflow');
+    same('HEADER FROM "x@example.com"', $plugin->get_search_query([part('HEADER FROM', ' x@example.com, ')]), 'email trimming');
+    same('SUBJECT "a \\"b\\""', $plugin->get_search_query([part('SUBJECT', 'a "b"')]), 'IMAP quote escaping');
+    same('SUBJECT "a b"', $plugin->get_search_query([part('SUBJECT', "a\r\nb")]), 'newline neutralization');
+    same('', $plugin->get_search_query([part('SUBJECT', 'ignored', 'and', false, true)]), 'excluded criterion');
+    same('', $plugin->get_search_query([part('SUBJECT', '')]), 'empty criterion');
+    same(0, $plugin->get_search_query([part('UNSUPPORTED', 'x')]), 'unknown criterion');
+    same(0, $plugin->get_search_query([part('SUBJECT', ['x'])]), 'non-scalar criterion');
+    same(0, $plugin->get_search_query(array_fill(0, 101, part('SUBJECT', 'x'))), 'criterion limit');
+    same(0, $plugin->get_search_query([part('SUBJECT', str_repeat('a', 4097))]), 'criterion value limit');
+    same(0, $plugin->get_search_query([part('SUBJECT', "a\0b")]), 'NUL rejected');
+    same('SUBJECT "x\\" OR ALL OR SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', 'x" OR ALL OR SUBJECT "y')]), 'IMAP search predicate injection escaped');
+    same('SUBJECT "x\\" Z999 UID STORE 1:* +FLAGS (\\\\Deleted) Z998 SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', "x\"\r\nZ999 UID STORE 1:* +FLAGS (\\Deleted)\r\nZ998 SUBJECT \"y")]), 'IMAP command injection neutralized');
+
+    [$plugin, $rc] = plugin();
+    $_POST = ['search_name' => '  Café <team>  ', 'search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX', 'sub_folders' => 'true'];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same(['Café <team>'], array_keys($rc->user->prefs['advanced_search']), 'saved search name');
+    same('true', $rc->user->prefs['advanced_search']['Café <team>']['sub_folders'], 'saved scope');
+    truth(strpos($rc->output->messages[0][0], '&lt;team&gt;') !== false, 'saved message escaped');
+    same(['Café <team>'], command($rc->output, 'plugin.saved_search_saved'), 'save acknowledgement');
+    $_GET = ['search_name' => 'Café <team>'];
+    $rc->output = new TestOutput();
+    response(function () use ($plugin) { $plugin->get_saved_search(); });
+    same('Café <team>', command($rc->output, 'plugin.load_saved_search')[0]['search_name'], 'load saved search');
+    $_POST = ['search_name' => 'Café <team>'];
+    $rc->output = new TestOutput();
+    response(function () use ($plugin) { $plugin->delete_search(); });
+    same([], $rc->user->prefs['advanced_search'], 'delete saved search');
+    same(['Café <team>'], command($rc->output, 'plugin.saved_search_deleted'), 'delete acknowledgement');
+    $rc->user->fail = true;
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'failure', 'search' => [part('SUBJECT', 'x')]];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same(null, command($rc->output, 'plugin.saved_search_saved'), 'no acknowledgement on save failure');
+    same('errorsaving', $rc->output->messages[0][0], 'save failure message');
+
+    [$plugin, $rc] = plugin();
+    $_GET = ['search_name' => 'forged', 'search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('searchnameempty', $rc->output->messages[0][0], 'GET cannot save a preference');
+    same([], $rc->user->save_calls, 'GET save never persists');
+    $rc->user->prefs['advanced_search'] = ['forged' => []];
+    $rc->output = new TestOutput();
+    response(function () use ($plugin) { $plugin->delete_search(); });
+    same('searchnameempty', $rc->output->messages[0][0], 'GET cannot delete a preference');
+    same(['forged'], array_keys($rc->user->prefs['advanced_search']), 'GET delete never mutates');
+
+    [$plugin, $rc] = plugin();
+    $rc->user->prefs['advanced_search'] = [
+        'legacy' => ['search' => [part('SUBJECT', 'x')], 'folder' => 'Archive', 'sub_folders' => true, 'search_name' => 'spoofed', 'extra' => 'private'],
+        'bad-parts' => ['search' => [null]],
+        'bad-folder' => ['search' => [part('SUBJECT', 'x')], 'folder' => "INBOX\nLOGOUT"],
+        'bad-name' . "\0" => ['search' => [part('SUBJECT', 'x')]],
+        'bad-utf8' . "\xFF" => ['search' => [part('SUBJECT', 'x')]],
+    ];
+    $_GET = ['search_name' => 'legacy'];
+    response(function () use ($plugin) { $plugin->get_saved_search(); });
+    $loaded = command($rc->output, 'plugin.load_saved_search')[0];
+    same('legacy', $loaded['search_name'], 'legacy search name cannot be spoofed');
+    same('Archive', $loaded['folder'], 'legacy folder preserved');
+    same('true', $loaded['sub_folders'], 'legacy boolean normalized');
+    same(false, isset($loaded['extra']), 'legacy preference fields not exposed');
+    foreach (['bad-parts', 'bad-folder'] as $name) {
+        $rc->output = new TestOutput();
+        $_GET = ['search_name' => $name];
+        response(function () use ($plugin) { $plugin->get_saved_search(); });
+        same('searchnotfound', $rc->output->messages[0][0], 'malformed saved preference rejected');
+        same([false], command($rc->output, 'plugin.load_saved_search'), 'malformed preference not sent to UI');
+    }
+    $method = new ReflectionMethod($plugin, 'get_saved_search_names');
+    $method->setAccessible(true);
+    same(['legacy', 'bad-parts', 'bad-folder'], $method->invoke($plugin), 'invalid preference names not exposed');
+
+    [$plugin, $rc] = plugin();
+    $_GET = ['search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same('invalidcriteria', $rc->output->messages[0][0], 'GET cannot start search');
+    same([], $rc->storage->search_calls, 'GET search never reaches IMAP');
+    $rc->output = new TestOutput();
+    $_GET = [];
+    $_POST = ['search' => [part('SUBJECT', 'x')], 'folder' => "INBOX\r\nZ999 LOGOUT"];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same('invalidcriteria', $rc->output->messages[0][0], 'invalid folder rejected');
+    same([], $rc->storage->search_calls, 'invalid folder never reaches IMAP');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'bad-folder', 'search' => [part('SUBJECT', 'x')], 'folder' => "INBOX\0"];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('invalidcriteria', $rc->output->messages[0][0], 'saved folder rejected');
+    same([], $rc->user->save_calls, 'invalid saved folder not persisted');
+
+    [$plugin, $rc] = plugin();
+    $_GET = ['_draft_uid' => '42-Drafts'];
+    $_REQUEST = $_GET;
+    $plugin->startup(['task' => 'mail', 'action' => 'compose']);
+    same('42', $_GET['_draft_uid'], 'qualified draft UID for compose');
+    same('42', $_REQUEST['_draft_uid'], 'qualified draft UID in request');
+    $_GET = ['_draft_uid' => '42-Other'];
+    $_REQUEST = $_GET;
+    $plugin->startup(['task' => 'mail', 'action' => 'compose']);
+    same('42-Other', $_GET['_draft_uid'], 'other folder draft UID preserved');
+    $_POST = ['_draft_saveid' => '42-Drafts'];
+    $_REQUEST = $_POST;
+    $plugin->startup(['task' => 'mail', 'action' => 'send']);
+    same('42', $_POST['_draft_saveid'], 'qualified draft save ID for deletion');
+    $_GET = ['_uid' => '42-Archive'];
+    $_REQUEST = $_GET;
+    $plugin->startup(['task' => 'mail', 'action' => 'show']);
+    same('42-Archive', $_GET['_uid'], 'native qualified UID preserved');
+    $_GET = ['_uid' => '42__MB__0123456789abcdef0123456789abcdef'];
+    $_REQUEST = $_GET;
+    $plugin->startup(['task' => 'mail', 'action' => 'show']);
+    same('42', $_GET['_uid'], 'legacy UID accepted');
+    $_GET = [];
+    $_REQUEST = [];
+    $_SESSION = ['search_request' => advanced_search::SEARCH_REQUEST];
+    $plugin->startup(['task' => 'mail', 'action' => 'list']);
+    same('', $rc->output->env['search_request'], 'leaving advanced search clears native search token');
+    same('base', $rc->output->env['search_scope'], 'leaving advanced search restores native scope');
+    same([], $rc->output->env['advanced_search_flags'], 'leaving advanced search clears flags');
+
+    [$plugin, $rc] = plugin();
+    $set = ['SUBJECT "x"', new TestResult('INBOX', 2), 'UTF-8', 'date', false];
+    $_SESSION = ['search_request' => advanced_search::SEARCH_REQUEST, 'search' => $set, 'av_current_folder' => 'INBOX', 'av_search' => [part('SUBJECT', 'x')]];
+    $_GET = ['_search' => advanced_search::SEARCH_REQUEST, '_refresh' => '1'];
+    $rc->config->set('message_threading', ['INBOX' => true]);
+    $args = ['task' => 'mail', 'action' => 'list'];
+    same($args, $plugin->ready($args), 'native list action preserved');
+    same(1, $rc->storage->refresh_calls, 'native list refresh');
+    same(true, $rc->storage->threading, 'native threading preserved on refresh');
+    $rc->storage->refresh_calls = 0;
+    $_GET = ['_search' => advanced_search::SEARCH_REQUEST];
+    $plugin->ready($args);
+    same(0, $rc->storage->refresh_calls, 'native pagination reuses search');
+    $set[1]->incomplete = true;
+    $_SESSION['search'] = $set;
+    $rc->action = 'list';
+    $rc->storage->set_search_set($set);
+    $plugin->messages_list(['cols' => ['subject'], 'messages' => []]);
+    same([advanced_search::SEARCH_REQUEST], command($rc->output, 'plugin.search_continue'), 'native incomplete search continuation');
+
+    [$plugin, $rc] = plugin();
+    $_SESSION = ['search_request' => advanced_search::SEARCH_REQUEST, 'av_search' => [part('SUBJECT', 'x')]];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same('searchexpired', $rc->output->messages[0][0], 'expired pagination');
+    same([false], command($rc->output, 'plugin.search_complete'), 'expired pagination completion');
+
+    [$plugin, $rc] = plugin();
+    $rc->storage->result = new TestResult(['Archive', 'INBOX'], 3, true);
+    $rc->storage->result->sets = [new TestResult('Archive', 1), new TestResult('INBOX', 2)];
+    $_POST = ['search' => [part('SUBJECT', 'x')], 'folder' => 'all', 'current_folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same(['Archive', 'INBOX'], $rc->storage->search_calls[0][0], 'all-folder search ordering');
+    same('all', $_SESSION['search_scope'], 'all-folder search scope');
+    same('all', $rc->output->env['advanced_search_scope'], 'plugin-specific search scope');
+    same(null, $rc->output->env['search_scope'] ?? null, 'native quick-search scope preserved');
+    same('INBOX', $_SESSION['av_current_folder'], 'all-folder current folder');
+    $request = $rc->output->env['search_request'];
+    truth(preg_match('/^advanced_search_active_[a-f0-9]{32}$/D', $request) === 1, 'native search token');
+    same($request, $_SESSION['search_request'], 'native search token stored in session');
+    same(true, $rc->output->env['multifolder_listing'], 'multifolder environment');
+    same([true], command($rc->output, 'plugin.search_complete'), 'search completion');
+    $rc->output = new TestOutput();
+    $_GET = ['_page' => '2', '_search' => $request];
+    $_POST = [];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same('searchexpired', $rc->output->messages[0][0], 'GET cannot trigger plugin continuation');
+    $rc->output = new TestOutput();
+    $_GET = [];
+    $_POST = ['_page' => '2', '_search' => $request];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same(1, count($rc->storage->search_calls), 'pagination reuses native results');
+    same(1, $rc->storage->page, 'page clamped to available results');
+    $_SESSION['sort_col'] = 'subject';
+    $_SESSION['sort_order'] = 'ASC';
+    $rc->output = new TestOutput();
+    $_POST = ['_page' => '1', '_search' => $request];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same(['INBOX', 1, 'subject', 'ASC'], $rc->storage->list_calls[count($rc->storage->list_calls) - 1], 'pagination uses native sorting');
+    $rc->output = new TestOutput();
+    $_POST = ['_page' => '2', '_search' => 'advanced_search_active_00000000000000000000000000000000'];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same('searchexpired', $rc->output->messages[0][0], 'different tab search cannot reuse another search set');
+    $rc->output = new TestOutput();
+    $_GET = [];
+    $_POST = ['search' => [part('SUBJECT', 'different')], 'folder' => 'all', 'current_folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    truth($request !== $rc->output->env['search_request'], 'different criteria produce distinct native search tokens');
+
+    [$plugin, $rc] = plugin();
+    $incomplete = new TestResult('INBOX', 1);
+    $incomplete->incomplete = true;
+    $rc->storage->result = $incomplete;
+    $_POST = ['search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    $request = $rc->output->env['search_request'];
+    same([$request], command($rc->output, 'plugin.search_continue'), 'incomplete plugin search continuation token');
+    same(null, command($rc->output, 'plugin.search_complete'), 'incomplete plugin search waits for completion');
+    $rc->output = new TestOutput();
+    $rc->storage->refresh_result = new TestResult('INBOX', 2);
+    $_GET = [];
+    $_POST = ['_continue' => '1', '_search' => $request];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same(1, $rc->storage->refresh_calls, 'continuation refreshes native result');
+    same([true], command($rc->output, 'plugin.search_complete'), 'continuation completes search');
+
+    [$plugin, $rc] = plugin();
+    $threaded = new TestResult('INBOX', 2);
+    $threaded->message_count = 5;
+    $rc->storage->threading = true;
+    $rc->storage->result = $threaded;
+    $_POST = ['search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same(2, $rc->output->env['messagecount'], 'threaded pagination counts roots');
+    same(['nr' => 5], $rc->output->messages[0][2], 'threaded search reports all matching messages');
+
+    [$plugin, $rc] = plugin();
+    $result = new TestResult(['Archive', 'INBOX'], 3, true);
+    $result->sets = [new TestResult('Archive', 1), new TestResult('INBOX', 2)];
+    $rc->storage->set_search_set(['SEEN', $result, 'UTF-8', 'date', false]);
+    $_SESSION = ['search_request' => advanced_search::SEARCH_REQUEST, 'av_search' => [part('SEEN')]];
+    $rc->config->set('advanced_search_display_options', ['_show_message_mbox_info' => true, '_show_message_label_header' => true]);
+    $args = $plugin->messages_list(['cols' => ['subject'], 'messages' => []]);
+    same(['subject', 'folder'], $args['cols'], 'folder column preference');
+    same(['SEEN'], $rc->output->env['advanced_search_flags'], 'flag filter environment');
+    same([['folder' => 'Archive', 'name' => 'Archive', 'count' => 1], ['folder' => 'INBOX', 'name' => 'INBOX', 'count' => 2]], $rc->output->env['advanced_search_folders'], 'folder header counts');
+    $rc->config->set('advanced_search_display_options', []);
+    $args = $plugin->messages_list(['cols' => ['subject', 'folder'], 'messages' => []]);
+    same(['subject'], $args['cols'], 'disabled folder column is removed');
+    same([], $rc->output->env['advanced_search_folders'], 'disabled folder headers are removed');
+
+    echo "OK ($tests assertions)\n";
+} catch (Throwable $e) {
+    fwrite(STDERR, $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
+    exit(1);
+}

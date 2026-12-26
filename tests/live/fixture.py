@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Seed and inspect the disposable PyMap mailbox used by the live suite."""
+
+import argparse
+import datetime
+import email.message
+import email.parser
+import email.policy
+import email.utils
+import imaplib
+import json
+import re
+
+USER = 'audit@example.test'
+PASSWORD = 'auditpass'
+MALICIOUS_FOLDER = 'Audit <img src=x onerror=window.auditFolderXss=1>'
+FOLDERS = {
+    'INBOX': ['Zulu', 'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliet', 'Kilo'],
+    'Archive': ['Lima', 'Mike', 'November', 'Oscar', 'Papa', 'Quebec', 'Romeo', 'Sierra', 'Tango', 'Uniform', 'Victor', 'Whiskey'],
+    'Drafts': ['Draft Alpha', 'Draft Bravo'],
+    'Sent': [],
+    'Trash': [],
+}
+ACTIONS = {
+    'Action move probe': 'action-move',
+    'Action delete probe': 'action-delete',
+    'Action reply probe': 'action-reply',
+}
+
+
+def mailbox(name):
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def connect(port):
+    client = imaplib.IMAP4('127.0.0.1', port)
+    status, response = client.login(USER, PASSWORD)
+    if status != 'OK':
+        raise RuntimeError(f'IMAP login failed: {response!r}')
+    return client
+
+
+def append(client, folder, subject, identifier, index=0, flags=None, body=None):
+    message = email.message.EmailMessage()
+    message['From'] = ('Zed Sender' if index % 2 else 'Amy Sender') + ' <sender@example.test>'
+    message['To'] = USER
+    message['Subject'] = subject
+    message['Date'] = email.utils.format_datetime(datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=index))
+    message['Message-ID'] = f'<{identifier}@example.test>'
+    message.set_content(body or f'Audit message {subject} from {folder}. The content includes searchable auditmail.')
+    status, response = client.append(mailbox(folder), flags, None, message.as_bytes())
+    if status != 'OK':
+        raise RuntimeError(f'Could not append {subject!r} to {folder!r}: {response!r}')
+
+
+def seed(client):
+    for folder, subjects in FOLDERS.items():
+        if folder != 'INBOX':
+            status, response = client.create(mailbox(folder))
+            if status != 'OK':
+                raise RuntimeError(f'Could not create {folder!r}: {response!r}')
+            status, response = client.subscribe(mailbox(folder))
+            if status != 'OK':
+                raise RuntimeError(f'Could not subscribe to {folder!r}: {response!r}')
+        for index, subject in enumerate(subjects):
+            flags = '(\\Draft)' if folder == 'Drafts' else '(\\Seen)' if index % 2 else None
+            append(client, folder, f'{subject} auditmail', f'{folder.lower()}-{index}', index, flags)
+
+    for index, (subject, identifier) in enumerate(ACTIONS.items()):
+        append(client, 'INBOX', subject, identifier, index + 20, body=f'Disposable native-action fixture: {subject}.')
+
+    status, response = client.create(mailbox(MALICIOUS_FOLDER))
+    if status != 'OK':
+        raise RuntimeError(f'Could not create security folder: {response!r}')
+    status, response = client.subscribe(mailbox(MALICIOUS_FOLDER))
+    if status != 'OK':
+        raise RuntimeError(f'Could not subscribe to security folder: {response!r}')
+    append(client, MALICIOUS_FOLDER, 'folderprobe', 'folder-security', body='A disposable folder-name security probe.')
+    print('Seeded 26 search messages, 3 native-action messages and the folder-name probe.')
+
+
+def inspect(client):
+    result = {}
+    for folder in [*FOLDERS, MALICIOUS_FOLDER]:
+        status, _ = client.select(mailbox(folder), readonly=True)
+        if status != 'OK':
+            raise RuntimeError(f'Could not select {folder!r}')
+        status, data = client.uid('search', None, 'ALL')
+        if status != 'OK':
+            raise RuntimeError(f'Could not search {folder!r}: {data!r}')
+        messages = []
+        for uid in data[0].split():
+            status, parts = client.uid('fetch', uid, '(FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT MESSAGE-ID)])')
+            if status != 'OK':
+                raise RuntimeError(f'Could not fetch {folder!r} UID {uid!r}: {parts!r}')
+            headers = b''
+            metadata = b''
+            for part in parts:
+                if isinstance(part, tuple):
+                    metadata += part[0]
+                    headers += part[1]
+            parsed = email.parser.BytesParser(policy=email.policy.default).parsebytes(headers)
+            flags = re.search(rb'FLAGS \(([^)]*)\)', metadata, re.IGNORECASE)
+            messages.append({
+                'uid': uid.decode(),
+                'subject': str(parsed.get('Subject', '')),
+                'messageId': str(parsed.get('Message-ID', '')),
+                'flags': flags.group(1).decode().split() if flags else [],
+            })
+        result[folder] = messages
+    print(json.dumps(result, sort_keys=True))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('command', choices=['seed', 'inspect'])
+    parser.add_argument('--port', type=int, required=True)
+    args = parser.parse_args()
+    client = connect(args.port)
+    try:
+        if args.command == 'seed':
+            seed(client)
+        else:
+            inspect(client)
+    finally:
+        client.logout()
+
+
+if __name__ == '__main__':
+    main()

@@ -13,6 +13,9 @@ $rcmail_config['advanced_search_plugin'] = array(
     // Every criteria which doesn't take an argument
     'flag_criteria' => array('ANSWERED', 'DELETED', 'DRAFT', 'FLAGGED', 'SEEN'),
 
+    // Size criteria accept bytes or units such as KB, MB and GB
+    'size_criteria' => array('LARGER', 'SMALLER'),
+
     // Prefered criteria to show on the top of lists
     'prefered_criteria' => array('SUBJECT', 'BODY', 'HEADER FROM', 'HEADER TO', 'SENTSINCE', 'LARGER'),
 

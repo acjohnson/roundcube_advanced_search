@@ -51,4 +51,13 @@ $labels['SUBJECT'] = 'Subject Contains';
 $labels['name'] = 'Name';
 $labels['save'] = 'Save';
 $labels['mbox'] = 'Folder';
+$labels['search'] = 'Search';
+$labels['searchcriteria'] = 'Search criterion';
+$labels['searchoperator'] = 'Combine with the previous criterion';
+$labels['searchvalue'] = 'Search value';
+$labels['size_hint'] = 'Bytes or a size such as 1 MB';
+$labels['emptysearch'] = 'Enter at least one search criterion.';
+$labels['invalidcriteria'] = 'Check the search criteria and values.';
+$labels['searchnameempty'] = 'Enter a name for this search.';
+$labels['searchnotfound'] = 'The saved search could not be found.';
 ?>
