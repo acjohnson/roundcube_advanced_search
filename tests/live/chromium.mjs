@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createBrotliDecompress } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
+import { spawnSync } from 'node:child_process';
 
 const require = createRequire(import.meta.url);
 const tar = require('tar');
@@ -45,13 +46,20 @@ export async function prepareChromium(runtime) {
         extract(path.join(bin, 'swiftshader.tar.br'), directory, path.join(directory, '.swiftshader-ready')),
         extract(path.join(bin, 'al2023.tar.br'), path.join(directory, 'libs'), path.join(directory, 'libs', '.ready')),
     ]);
+    const fonts = path.join(directory, 'fonts');
+    const fontCache = path.join(directory, 'font-cache');
+    fs.mkdirSync(fontCache, { recursive: true });
+    fs.writeFileSync(path.join(fonts, 'fonts.conf'), `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig><dir>${path.join(fonts, 'fonts')}</dir><dir>/usr/share/fonts</dir><dir>/usr/local/share/fonts</dir><cachedir>${fontCache}</cachedir></fontconfig>\n`);
     const libraries = path.join(directory, 'libs', 'lib');
+    const linked = spawnSync('ldd', [executable], { encoding: 'utf8' });
+    const needsBundled = linked.status !== 0 || /not found/.test(linked.stdout || '');
     return {
         executablePath: executable,
         env: {
             ...process.env,
-            FONTCONFIG_PATH: path.join(directory, 'fonts'),
-            LD_LIBRARY_PATH: [libraries, process.env.LD_LIBRARY_PATH].filter(Boolean).join(path.delimiter),
+            FONTCONFIG_PATH: fonts,
+            VK_ICD_FILENAMES: path.join(directory, 'vk_swiftshader_icd.json'),
+            LD_LIBRARY_PATH: [directory, ...(needsBundled ? [libraries] : []), process.env.LD_LIBRARY_PATH].filter(Boolean).join(path.delimiter),
         },
     };
 }

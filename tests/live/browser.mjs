@@ -416,8 +416,9 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
         return report;
     } catch (error) {
         report.error = String(error.stack || error);
+        report.diagnostics = { url: page.url(), title: await page.title().catch(() => ''), body: (await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')).slice(0, 1500) };
         try { report.imap = inspect(python, imapPort); } catch (_) {}
-        await shot('failure').catch(() => {});
+        await shot('failure').catch(screenshot => { report.diagnostics.screenshot = String(screenshot); });
         throw error;
     } finally {
         fs.writeFileSync(path.join(artifacts, 'report.json'), JSON.stringify(report, null, 2));

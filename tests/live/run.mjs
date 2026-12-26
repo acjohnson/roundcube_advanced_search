@@ -143,7 +143,13 @@ process.once('SIGINT', () => cleanup().finally(() => process.exit(130)));
 process.once('SIGTERM', () => cleanup().finally(() => process.exit(143)));
 main().catch(error => {
     console.error(error.stack || error);
-    fs.writeFileSync(path.join(artifacts, 'failure.txt'), String(error.stack || error));
+    let failure = String(error.stack || error);
+    const report = path.join(artifacts, 'report.json');
+    if (fs.existsSync(report)) {
+        const diagnostics = JSON.parse(fs.readFileSync(report, 'utf8')).diagnostics;
+        if (diagnostics) failure += '\nBrowser diagnostics: ' + JSON.stringify(diagnostics).slice(0, 2000);
+    }
+    fs.writeFileSync(path.join(artifacts, 'failure.txt'), failure);
     printLogs();
     process.exitCode = 1;
 }).finally(cleanup);
