@@ -1105,33 +1105,40 @@ class advanced_search extends rcube_plugin
         $save_button = html::tag('input', ['type' => 'button', 'name' => 'save_the_search', 'id' => 'save_the_search', 'class' => 'button save_search', 'value' => $this->i18n_strings['save_the_search']]);
         $delete_button = new html_inputfield(['type' => 'button', 'name' => 'delete', 'style' => 'display: none;', 'class' => 'button delete_search', 'value' => $this->i18n_strings['deletesearch']]);
         $layout_table = new html_table(['class' => 'adv-search-table']);
-        $layout_table->add_row(['class' => 'adv-search-folder']);
-        $layout_table->add(['class' => 'adv-search-top-action'], $search_button->show());
         $folderConfig = ['name' => 'folder', 'id' => 'advanced-search-folder'];
         $multiConfig = ['name' => 'folders[]', 'id' => 'advanced-search-folders', 'multiple' => 'multiple', 'size' => 5];
-        $layout_table->add(
-            ['class' => 'adv-search-folder-options'],
-            html::label('advanced-search-folder', rcube::Q($this->i18n_strings['in']) . ': ') .
-            $this->folder_selector($folderConfig)->show($this->rc->storage->get_folder()) .
+        $folder_primary = html::tag('div', ['class' => 'adv-search-folder-primary'],
+            html::label('advanced-search-folder', rcube::Q($this->i18n_strings['in']) . ':') .
+            $this->folder_selector($folderConfig)->show($this->rc->storage->get_folder())
+        );
+        $folder_switches = html::tag('div', ['class' => 'adv-search-folder-switches'],
             html::tag('label', ['class' => 'sub-folders'],
-                rcube::Q($this->i18n_strings['andsubfolders']) . ': ' .
-                html::tag('input', ['type' => 'checkbox', 'name' => 'subfolder'])
+                html::tag('input', ['type' => 'checkbox', 'name' => 'subfolder']) . ' ' . rcube::Q($this->i18n_strings['andsubfolders'])
             ) .
             html::tag('label', ['class' => 'adv-search-multiple'],
-                rcube::Q($this->gettext('multiple_folders')) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'multiple_folders'])
-            ) .
-            html::tag('span', ['class' => 'adv-search-folder-list', 'style' => 'display:none'],
-                html::label('advanced-search-folders', rcube::Q($this->gettext('select_folders')) . ': ') .
-                $this->folder_selector($multiConfig, false)->show([])
-            ) .
+                html::tag('input', ['type' => 'checkbox', 'name' => 'multiple_folders']) . ' ' . rcube::Q($this->gettext('multiple_folders'))
+            )
+        );
+        $folder_list = html::tag('div', ['class' => 'adv-search-folder-list', 'style' => 'display:none'],
+            html::label('advanced-search-folders', rcube::Q($this->gettext('select_folders')) . ':') .
+            $this->folder_selector($multiConfig, false)->show([])
+        );
+        $folder_exclusions = html::tag('div', ['class' => 'adv-search-folder-exclusions'],
             html::tag('label', ['class' => 'adv-search-exclude-trash'],
                 html::tag('input', ['type' => 'checkbox', 'name' => 'exclude_trash']) . ' ' . rcube::Q($this->gettext('exclude_trash'))
             ) .
             html::tag('label', ['class' => 'adv-search-exclude-spam'],
                 html::tag('input', ['type' => 'checkbox', 'name' => 'exclude_spam']) . ' ' . rcube::Q($this->gettext('exclude_spam'))
-            ) .
-            html::span('adv-search-where', rcube::Q($this->i18n_strings['where']))
+            )
         );
+        $layout_table->add_row(['class' => 'adv-search-folder']);
+        $layout_table->add(['class' => 'adv-search-folder-options', 'colspan' => 2],
+            html::tag('div', ['class' => 'adv-search-folder-layout'],
+                html::tag('div', ['class' => 'adv-search-folder-main'], $folder_primary . $folder_switches) . $folder_list . $folder_exclusions
+            )
+        );
+        $layout_table->add_row(['class' => 'adv-search-criteria-heading']);
+        $layout_table->add(['colspan' => 2], html::span('adv-search-where', rcube::Q($this->i18n_strings['where'])));
         $first_row = $this->add_row(true);
         $layout_table->add_row(['class' => 'adv-search-criteria']);
         $layout_table->add(['class' => 'adv-search-and-or'], null);
@@ -1141,16 +1148,22 @@ class advanced_search extends rcube_plugin
         $group_button = html::tag('button', ['type' => 'button', 'name' => 'add_group', 'class' => 'button add_group'], rcube::Q($this->gettext('add_group')));
         $within_button = html::tag('button', ['type' => 'button', 'name' => 'search_within', 'class' => 'button search_within', 'style' => 'display:none'], rcube::Q($this->gettext('search_within_results')));
         $new_button = html::tag('button', ['type' => 'button', 'name' => 'new_search', 'class' => 'button new_search', 'style' => 'display:none'], rcube::Q($this->gettext('new_search')));
-        $layout_table->add(['class' => 'adv-search-secondary-actions'], $save_button . ' ' . $reset_button->show() . ' ' . $delete_button->show() . ' ' . $group_button . ' ' . $within_button . ' ' . $new_button);
+        $layout_table->add(['class' => 'adv-search-secondary-actions'], html::tag('div', ['class' => 'adv-search-action-buttons'],
+            $save_button . $reset_button->show() . $delete_button->show() . $group_button . $within_button . $new_button
+        ));
 
         $native_fields = array_map([$this, 'quick_header_label'], $this->quick_search_headers($this->rc->get_storage()->get_folder()));
+        $table = html::tag('table', ['class' => 'adv-search-table'],
+            html::tag('colgroup', null, html::tag('col', ['class' => 'adv-search-operator-column']) . html::tag('col')) .
+            html::tag('tbody', null, $layout_table->show(['rowsonly' => true]))
+        );
         return html::tag(
             'div',
             ['id' => 'adsearch-popup'],
             html::tag(
                 'form',
                 ['method' => 'post', 'action' => '#'],
-                $layout_table->show()
+                $table
                     . html::tag('p', ['class' => 'adv-search-refinement', 'aria-live' => 'polite', 'style' => 'display:none'], rcube::Q($this->gettext('refinement_hint')))
                     . html::tag('p', ['class' => 'adv-search-hint'], rcube::Q($this->gettext('subject_search_hint')))
                     . html::tag('p', ['class' => 'adv-search-native-fields', 'aria-live' => 'polite'], rcube::Q($this->gettext('quick_search_fields') . ' ' . implode(', ', $native_fields)))
@@ -1205,17 +1218,26 @@ class advanced_search extends rcube_plugin
             }
         }
 
-        $tmp = html::tag('select', ['name' => 'filter', 'aria-label' => $this->gettext('searchcriteria')], $optgroups);
-        $tmp .= html::tag('label', ['class' => 'adv-search-not'], rcube::Q($this->i18n_strings['not']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'not']));
-        $tmp .= html::tag('input', ['type' => 'text', 'name' => 'filter-val', 'aria-label' => $this->gettext('searchvalue')]);
+        $field = html::tag('select', ['name' => 'filter', 'aria-label' => $this->gettext('searchcriteria')], $optgroups);
+        $value = html::tag('input', ['type' => 'text', 'name' => 'filter-val', 'aria-label' => $this->gettext('searchvalue')]);
         $preset = new html_select(['name' => 'date-preset', 'aria-label' => $this->gettext('date_preset')]);
         $preset->add($this->gettext('custom_dates'), '');
         foreach (self::DATE_PRESETS as $key) { $preset->add($this->gettext($key), $key); }
-        $tmp .= html::tag('span', ['class' => 'adv-search-date-options', 'style' => 'display:none'],
+        $date = html::tag('div', ['class' => 'adv-search-date-options', 'style' => 'display:none'],
             $preset->show('') . html::tag('input', ['type' => 'text', 'name' => 'date-to', 'aria-label' => $this->gettext('date_to'), 'style' => 'display:none'])
         );
-        $tmp .= html::tag('label', ['class' => 'adv-search-exclude'], rcube::Q($this->i18n_strings['exclude']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'filter-exclude']));
-        $tmp .= html::tag('button', ['type' => 'button', 'name' => 'add', 'class' => 'add'], rcube::Q($this->i18n_strings['addfield']));
+        $options = html::tag('div', ['class' => 'adv-search-field-options'],
+            html::tag('label', ['class' => 'adv-search-not'], html::tag('input', ['type' => 'checkbox', 'name' => 'not']) . ' ' . rcube::Q($this->i18n_strings['not'])) .
+            html::tag('label', ['class' => 'adv-search-exclude'], html::tag('input', ['type' => 'checkbox', 'name' => 'filter-exclude']) . ' ' . rcube::Q($this->i18n_strings['exclude']))
+        );
+        $actions = html::tag('button', ['type' => 'button', 'name' => 'add', 'class' => 'add'], rcube::Q($this->i18n_strings['addfield']));
+        if (!$first) {
+            $actions .= html::tag('button', ['type' => 'button', 'name' => 'delete', 'class' => 'delete'], rcube::Q($this->i18n_strings['delete']));
+        }
+        $tmp = html::tag('div', ['class' => 'adv-search-field-layout'],
+            html::tag('div', ['class' => 'adv-search-field-main'], $field . $value . $date) .
+            html::tag('div', ['class' => 'adv-search-field-tools'], $options . html::tag('div', ['class' => 'adv-search-field-actions'], $actions))
+        );
 
         if ($first) {
             $row_html = $tmp;
@@ -1223,7 +1245,6 @@ class advanced_search extends rcube_plugin
             $and_or_select = new html_select(['name' => 'method', 'aria-label' => $this->gettext('searchoperator')]);
             $and_or_select->add($this->i18n_strings['and'], 'and');
             $and_or_select->add($this->i18n_strings['or'], 'or');
-            $tmp .= html::tag('button', ['type' => 'button', 'name' => 'delete', 'class' => 'delete'], rcube::Q($this->i18n_strings['delete']));
             $row_html = html::tag(
                 'tr',
                 ['class' => 'adv-search-criteria'],
@@ -1248,12 +1269,17 @@ class advanced_search extends rcube_plugin
         $method = new html_select(['name' => 'group-method', 'aria-label' => $this->gettext('searchoperator')]);
         $method->add($this->i18n_strings['and'], 'and');
         $method->add($this->i18n_strings['or'], 'or');
-        $controls = html::tag('span', ['class' => 'adv-search-group-title'], rcube::Q($this->gettext('group'))) . ' ' .
-            html::tag('label', null, rcube::Q($this->i18n_strings['not']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'group-not'])) . ' ' .
-            html::tag('label', null, rcube::Q($this->i18n_strings['exclude']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'group-exclude'])) . ' ' .
-            html::tag('button', ['type' => 'button', 'name' => 'group_add', 'class' => 'button'], rcube::Q($this->i18n_strings['addfield'])) . ' ' .
-            html::tag('button', ['type' => 'button', 'name' => 'group_add_group', 'class' => 'button'], rcube::Q($this->gettext('add_group'))) . ' ' .
-            html::tag('button', ['type' => 'button', 'name' => 'group_delete', 'class' => 'button'], rcube::Q($this->gettext('remove_group')));
+        $options = html::tag('div', ['class' => 'adv-search-group-options'],
+            html::tag('span', ['class' => 'adv-search-group-title'], rcube::Q($this->gettext('group'))) .
+            html::tag('label', null, html::tag('input', ['type' => 'checkbox', 'name' => 'group-not']) . ' ' . rcube::Q($this->i18n_strings['not'])) .
+            html::tag('label', null, html::tag('input', ['type' => 'checkbox', 'name' => 'group-exclude']) . ' ' . rcube::Q($this->i18n_strings['exclude']))
+        );
+        $actions = html::tag('div', ['class' => 'adv-search-group-actions'],
+            html::tag('button', ['type' => 'button', 'name' => 'group_add', 'class' => 'button'], rcube::Q($this->i18n_strings['addfield'])) .
+            html::tag('button', ['type' => 'button', 'name' => 'group_add_group', 'class' => 'button'], rcube::Q($this->gettext('add_group'))) .
+            html::tag('button', ['type' => 'button', 'name' => 'group_delete', 'class' => 'button'], rcube::Q($this->gettext('remove_group')))
+        );
+        $controls = html::tag('div', ['class' => 'adv-search-group-header'], $options . $actions);
         $table = html::tag('table', ['class' => 'adv-search-group-table'], html::tag('tbody', null, $this->add_row()));
         return html::tag('tr', ['class' => 'adv-search-group'],
             html::tag('td', ['class' => 'adv-search-and-or'], $method->show('and')) .

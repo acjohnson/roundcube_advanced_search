@@ -10,18 +10,18 @@ const root = path.resolve(__dirname, '..');
 const pluginSource = fs.readFileSync(path.join(root, 'advanced_search.js'), 'utf8');
 const jqueryUiSource = fs.readFileSync(require.resolve('jquery-ui-dist/jquery-ui.js'), 'utf8');
 
-const fields = '<select name="filter"><option value="QUICK_SEARCH">Quick search fields</option><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option><option value="SINCE">Since</option><option value="DATE_RANGE">Date range (received)</option><option value="SENT_DATE_RANGE">Date range (sent)</option><option value="HAS_ATTACHMENT">Has attachment</option><option value="NO_ATTACHMENT">No attachment</option></select>'
-    + '<label><input type="checkbox" name="not">Not</label>'
+const fields = (removable = false) => '<div class="adv-search-field-layout"><div class="adv-search-field-main"><select name="filter"><option value="QUICK_SEARCH">Quick search fields</option><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option><option value="SINCE">Since</option><option value="DATE_RANGE">Date range (received)</option><option value="SENT_DATE_RANGE">Date range (sent)</option><option value="HAS_ATTACHMENT">Has attachment</option><option value="NO_ATTACHMENT">No attachment</option></select>'
     + '<input name="filter-val" type="text">'
-    + '<span class="adv-search-date-options" style="display:none"><select name="date-preset"><option value="">Custom dates</option><option value="today">Today</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option><option value="older1year">Older than 1 year</option></select><input name="date-to" type="text" style="display:none"></span>'
-    + '<label><input type="checkbox" name="filter-exclude">Exclude</label>'
-    + '<button type="button" name="add">Add</button>';
-const row = '<tr class="adv-search-criteria"><td><select name="method"><option value="and">And</option><option value="or">Or</option></select></td><td>' + fields + '<button type="button" name="delete">Delete</button></td></tr>';
-const group = '<tr class="adv-search-group"><td><select name="group-method"><option value="and">And</option><option value="or">Or</option></select></td><td class="adv-search-group-content"><div class="adv-search-group-box"><input type="checkbox" name="group-not"><input type="checkbox" name="group-exclude"><button name="group_add" type="button">Add</button><button name="group_add_group" type="button">Add group</button><button name="group_delete" type="button">Remove group</button><table class="adv-search-group-table"><tbody>' + row + '</tbody></table></div></td></tr>';
-const html = '<div id="adsearch-popup"><form><table class="adv-search-table"><tbody>'
-    + '<tr class="adv-search-folder"><td><input type="submit" name="search" value="Search"></td><td><select name="folder"><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="Sent">Sent</option><option value="Trash">Trash</option><option value="Junk">Junk</option><option value="all">All</option></select><label class="sub-folders"><input type="checkbox" name="subfolder">Subfolders</label><label><input type="checkbox" name="multiple_folders">Multiple folders</label><span class="adv-search-folder-list" style="display:none"><select name="folders[]" multiple><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="Sent">Sent</option><option value="Trash">Trash</option><option value="Junk">Junk</option></select></span><label class="adv-search-exclude-trash"><input type="checkbox" name="exclude_trash">Exclude Trash</label><label class="adv-search-exclude-spam"><input type="checkbox" name="exclude_spam">Exclude Spam</label><span class="adv-search-where">Where</span></td></tr>'
-    + '<tr class="adv-search-criteria"><td></td><td>' + fields + '</td></tr>'
-    + '<tr class="adv-search-actions"><td></td><td><input type="button" id="save_the_search" value="Save"><input type="reset" value="Reset"><input type="button" name="delete" class="delete_search" value="Delete" style="display:none"><button name="add_group" type="button">Add group</button><button name="search_within" type="button" style="display:none">Search within results</button><button name="new_search" type="button" style="display:none">New search</button></td></tr>'
+    + '<div class="adv-search-date-options" style="display:none"><select name="date-preset"><option value="">Custom dates</option><option value="today">Today</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option><option value="older1year">Older than 1 year</option></select><input name="date-to" type="text" style="display:none"></div></div>'
+    + '<div class="adv-search-field-tools"><div class="adv-search-field-options"><label><input type="checkbox" name="not">Not</label><label><input type="checkbox" name="filter-exclude">Exclude</label></div>'
+    + '<div class="adv-search-field-actions"><button type="button" name="add">Add</button>' + (removable ? '<button type="button" name="delete">Delete</button>' : '') + '</div></div></div>';
+const row = '<tr class="adv-search-criteria"><td class="adv-search-and-or"><select name="method"><option value="and">And</option><option value="or">Or</option></select></td><td class="adv-search-fields">' + fields(true) + '</td></tr>';
+const group = '<tr class="adv-search-group"><td class="adv-search-and-or"><select name="group-method"><option value="and">And</option><option value="or">Or</option></select></td><td class="adv-search-group-content"><div class="adv-search-group-box"><div class="adv-search-group-header"><div class="adv-search-group-options"><span class="adv-search-group-title">Group</span><input type="checkbox" name="group-not"><input type="checkbox" name="group-exclude"></div><div class="adv-search-group-actions"><button name="group_add" type="button">Add</button><button name="group_add_group" type="button">Add group</button><button name="group_delete" type="button">Remove group</button></div></div><table class="adv-search-group-table"><tbody>' + row + '</tbody></table></div></td></tr>';
+const html = '<div id="adsearch-popup"><form><table class="adv-search-table"><colgroup><col class="adv-search-operator-column"><col></colgroup><tbody>'
+    + '<tr class="adv-search-folder"><td colspan="2" class="adv-search-folder-options"><div class="adv-search-folder-layout"><div class="adv-search-folder-main"><div class="adv-search-folder-primary"><label for="advanced-search-folder">In:</label><select name="folder" id="advanced-search-folder"><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="Sent">Sent</option><option value="Trash">Trash</option><option value="Junk">Junk</option><option value="all">All</option></select></div><div class="adv-search-folder-switches"><label class="sub-folders"><input type="checkbox" name="subfolder">Subfolders</label><label><input type="checkbox" name="multiple_folders">Multiple folders</label></div></div><div class="adv-search-folder-list" style="display:none"><select name="folders[]" multiple><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="Sent">Sent</option><option value="Trash">Trash</option><option value="Junk">Junk</option></select></div><div class="adv-search-folder-exclusions"><label class="adv-search-exclude-trash"><input type="checkbox" name="exclude_trash">Exclude Trash</label><label class="adv-search-exclude-spam"><input type="checkbox" name="exclude_spam">Exclude Spam</label></div></div></td></tr>'
+    + '<tr class="adv-search-criteria-heading"><td colspan="2"><span class="adv-search-where">Where</span></td></tr>'
+    + '<tr class="adv-search-criteria"><td class="adv-search-and-or"></td><td class="adv-search-fields">' + fields() + '</td></tr>'
+    + '<tr class="adv-search-actions"><td class="adv-search-bottom-action"><input type="submit" name="search" value="Search"></td><td class="adv-search-secondary-actions"><div class="adv-search-action-buttons"><input type="button" id="save_the_search" value="Save"><input type="reset" value="Reset"><input type="button" name="delete" class="delete_search" value="Delete" style="display:none"><button name="add_group" type="button">Add group</button><button name="search_within" type="button" style="display:none">Search within results</button><button name="new_search" type="button" style="display:none">New search</button></div></td></tr>'
     + '</tbody></table><p class="adv-search-refinement" style="display:none">Searching within the current results.</p><p class="adv-search-native-fields" aria-live="polite">Quick search fields:</p><p class="adv-search-preview"><strong>Criteria preview: </strong><span>No active criteria.</span></p></form></div>';
 
 function setup() {
@@ -474,13 +474,25 @@ test('dialog keeps Elastic styling and resizes without clipping mobile content',
     viewport(1440, 950);
     openSearch(ctx);
     const dialog = $('#adsearch-popup').closest('.ui-dialog-content');
-    assert.equal(dialog.dialog('option', 'width'), 680);
+    assert.equal(dialog.dialog('option', 'width'), 760);
     assert.equal(dialog.dialog('option', 'maxHeight'), 918);
     assert.equal(dialog.dialog('option', 'draggable'), true);
     assert.ok(styled > 0);
+    assert.equal($('#adsearch-popup [name=search]').length, 1);
     assert.equal($('#adsearch-popup [name=search]').first().hasClass('elastic-test'), true);
+    assert.equal($('#adsearch-popup .adv-search-top-action').length, 0);
+    assert.equal($('.saved_searches').attr('aria-labelledby'), 'advanced-search-saved-label');
+    assert.equal($('.saved-search-field label').attr('for'), 'select_saved_search');
+    assert.equal($('.saved-search-actions button').length, 4);
+    assert.equal($('#adsearch-popup .adv-search-folder-exclusions').find('[name=exclude_trash], [name=exclude_spam]').length, 2);
+    assert.equal($('#adsearch-popup .adv-search-criteria-heading .adv-search-where').length, 1);
+    assert.equal($('#adsearch-popup .adv-search-field-main [name=filter]').next().attr('name'), 'filter-val');
+    assert.equal(window.document.activeElement, $('#adsearch-popup [name=filter-val]')[0]);
+    assert.equal($('#adsearch-popup .adv-search-field-options [name=not]').length, 1);
+    assert.equal($('#adsearch-popup .adv-search-field-options [name=filter-exclude]').length, 1);
     $('#adsearch-popup button[name=add]').first().trigger('click');
     assert.equal($('#adsearch-popup tr.adv-search-criteria').last().find('[name=filter]').hasClass('elastic-test'), true);
+    assert.equal($('#adsearch-popup tr.adv-search-criteria').last().find('.adv-search-field-actions [name=delete]').length, 1);
     viewport(390, 844);
     $(window).trigger('resize');
     assert.equal(dialog.dialog('option', 'width'), 390);
@@ -497,10 +509,12 @@ test('dialog keeps Elastic styling and resizes without clipping mobile content',
     const style = window.document.createElement('style');
     style.textContent = css;
     window.document.head.appendChild(style);
-    const operator = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-table .adv-search-and-or');
-    assert.equal(operator.style.getPropertyValue('vertical-align'), 'top');
+    const operator = Array.from(style.sheet.cssRules).find(item => item.selectorText?.split(',').map(selector => selector.trim()).includes('#adsearch-popup .adv-search-table .adv-search-and-or'));
+    assert.equal(operator.style.getPropertyValue('width'), '5rem');
+    const tableCells = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-table td');
+    assert.equal(tableCells.style.getPropertyValue('vertical-align'), 'top');
     const operatorSelect = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-and-or select');
-    assert.equal(operatorSelect.style.getPropertyValue('margin-top'), '0.15rem');
+    assert.equal(operatorSelect.style.getPropertyValue('margin-top'), '0px');
     assert.equal(operatorSelect.style.getPropertyValue('margin-right'), '0px');
     const rulesAll = Array.from(style.sheet.cssRules);
     const hint = rulesAll.find(item => item.selectorText?.split(',').map(selector => selector.trim()).includes('#adsearch-popup .adv-search-hint'));
@@ -529,6 +543,15 @@ test('dialog keeps Elastic styling and resizes without clipping mobile content',
     const rules = Array.from(mobile.cssRules);
     assert.equal(rules.find(item => item.selectorText === '.advanced_search_dialog .ui-dialog-content').style.getPropertyValue('max-height'), 'none');
     assert.equal(rules.find(item => item.selectorText === '.advanced_search_dialog.ui-dialog .ui-dialog-titlebar-close').style.getPropertyValue('display'), 'block');
+    const larry = window.document.createElement('style');
+    larry.textContent = fs.readFileSync(path.join(root, 'skins/larry/advanced_search.css'), 'utf8');
+    window.document.head.appendChild(larry);
+    const larryRules = Array.from(larry.sheet.cssRules);
+    const larryRule = (selector, property) => larryRules.find(item => item.selectorText?.split(',').map(value => value.trim()).includes(selector) && item.style.getPropertyValue(property));
+    assert.equal(larryRule('#adsearch-popup .adv-search-folder-primary', 'grid-template-columns').style.getPropertyValue('display'), 'grid');
+    assert.equal(larryRule('#adsearch-popup .adv-search-field-tools', 'flex-wrap').style.getPropertyValue('flex-wrap'), 'wrap');
+    const larryMobile = larryRules.find(item => item.conditionText === 'screen and (max-width: 640px)');
+    assert.equal(Array.from(larryMobile.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-table .adv-search-actions').style.getPropertyValue('align-items'), 'flex-start');
     close(ctx);
 });
 

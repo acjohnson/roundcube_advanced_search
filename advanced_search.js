@@ -336,10 +336,17 @@
         return $form;
     };
 
+    var focus_search_value = function() {
+        var $input = $('#adsearch-popup [name=filter-val]').first();
+        if ($input.length && !$input.prop('disabled') && $input.css('display') !== 'none' && $input.data('avs_type') !== 'date') {
+            $input.trigger('focus');
+        }
+    };
+
     var search_dialog_options = function() {
         var width = $(window).width();
         return {
-            width: width <= 480 ? width : Math.min(680, width - 24),
+            width: width <= 480 ? width : Math.min(760, width - 24),
             maxHeight: width <= 480 ? null : Math.max(240, $(window).height() - 32),
             draggable: width > 640
         };
@@ -451,13 +458,13 @@
         $.stack.html = r.html;
 
         var saved_searches_label = rcmail.gettext('saved_searches', 'advanced_search');
-        var saved_searches = '<div class="saved_searches"><label for="select_saved_search">'
+        var saved_searches = '<div class="saved_searches" role="group" aria-labelledby="advanced-search-saved-label"><div class="saved-search-field"><label id="advanced-search-saved-label" for="select_saved_search">'
             + escape_html(saved_searches_label)
-            + ': <select name="select_saved_search" id="select_saved_search"><option value=""></option></select></label>'
-            + '<button type="button" class="button saved-search-action saved-search-run" disabled>' + escape_html(label('run_search', 'Run')) + '</button>'
+            + ':</label><select name="select_saved_search" id="select_saved_search"><option value=""></option></select></div>'
+            + '<div class="saved-search-actions"><button type="button" class="button saved-search-action saved-search-run" disabled>' + escape_html(label('run_search', 'Run')) + '</button>'
             + '<button type="button" class="button saved-search-action saved-search-favorite" aria-pressed="false" disabled>' + escape_html(label('favorite_search', 'Favorite')) + '</button>'
             + '<button type="button" class="button saved-search-action saved-search-rename" disabled>' + escape_html(label('rename_search', 'Rename')) + '</button>'
-            + '<button type="button" class="button saved-search-action saved-search-overwrite" disabled>' + escape_html(label('overwrite_search', 'Overwrite')) + '</button></div>';
+            + '<button type="button" class="button saved-search-action saved-search-overwrite" disabled>' + escape_html(label('overwrite_search', 'Overwrite')) + '</button></div></div>';
         $.stack.saved_searches = saved_searches;
         var $html = $('<div>' + saved_searches + r.html + '</div>');
         var saved_searches_select = $('[name=select_saved_search]', $html);
@@ -474,6 +481,7 @@
         reset_form();
         update_saved_controls();
         if (dialog_refine) { dialog_refine = false; begin_refinement(); }
+        else { focus_search_value(); }
 
         saved_searches_select.on('change', function() {
             var search_name = $(this).val();
@@ -971,6 +979,7 @@
             if ($dialog.length && $dialog.dialog('instance')) {
                 $dialog.dialog('open');
                 if (refine) { begin_refinement(); }
+                else { focus_search_value(); }
                 update_refinement_controls();
                 resize_search_dialog();
             }
