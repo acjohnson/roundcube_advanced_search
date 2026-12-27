@@ -173,6 +173,66 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await shot('dialog');
         });
 
+        await step('Chrome autocomplete preserves Elastic search input colors', async () => {
+            const initialDark = await page.evaluate(() => document.documentElement.classList.contains('dark-mode'));
+            const cdp = await context.newCDPSession(page);
+            await cdp.send('DOM.enable');
+            await cdp.send('CSS.enable');
+            const { root } = await cdp.send('DOM.getDocument');
+            const fields = page.locator('#adsearch-popup input[name="filter-val"]');
+            await page.locator('#adsearch-popup button[name=add]').first().click();
+            const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '#adsearch-popup input[name="filter-val"]' });
+            assert.equal(nodeIds.length, 2);
+            assert.equal(await fields.first().getAttribute('autocomplete'), null);
+            assert.equal(await fields.nth(1).getAttribute('autocomplete'), null);
+            report.autofill = [];
+
+            async function capture(index, value, dark, focused) {
+                const field = fields.nth(index);
+                const label = `${dark ? 'dark' : 'light'}-${focused ? 'focused' : 'blurred'}-${index + 1}`;
+                await field.fill(value);
+                if (focused) await field.focus();
+                else await page.locator('#adsearch-popup select[name=folder]').focus();
+                await page.waitForTimeout(180);
+                const styles = () => field.evaluate(element => {
+                    const style = getComputedStyle(element);
+                    return { background: style.backgroundColor, color: style.color, fill: style.webkitTextFillColor,
+                        caret: style.caretColor, shadow: style.boxShadow, outline: style.outlineColor, appearance: style.appearance };
+                });
+                const rect = await field.boundingBox();
+                const clip = { x: Math.ceil(rect.x + 4), y: Math.ceil(rect.y + 4), width: Math.floor(rect.width - 8), height: Math.floor(rect.height - 8) };
+                const baselineState = focused ? ['focus-visible'] : [];
+                await cdp.send('CSS.forcePseudoState', { nodeId: nodeIds[index], forcedPseudoClasses: baselineState });
+                const normal = await styles();
+                const before = await page.screenshot({ animations: 'disabled', caret: 'hide', clip, path: path.join(artifacts, `autofill-${label}-before.png`) });
+                await cdp.send('CSS.forcePseudoState', { nodeId: nodeIds[index], forcedPseudoClasses: [...baselineState, 'autofill'] });
+                assert.equal(await field.evaluate(element => element.matches(':autofill')), true);
+                const autofill = await styles();
+                const after = await page.screenshot({ animations: 'disabled', caret: 'hide', clip, path: path.join(artifacts, `autofill-${label}-after.png`) });
+                report.autofill.push({ label, normal, autofill, identical: before.equals(after) });
+                assert.ok(autofill.shadow.includes(normal.background), `${label}: autofill should cover Chrome's background with the theme color`);
+                assert.equal(autofill.fill, normal.color, `${label}: autofill text should retain the theme color`);
+                assert.equal(autofill.caret, normal.color, `${label}: autofill caret should retain the theme color`);
+                assert.equal(autofill.outline, normal.outline, `${label}: autofill should not change the focus outline color`);
+                assert.equal(autofill.appearance, normal.appearance, `${label}: autofill should not change the native field appearance`);
+                if (focused) assert.ok(autofill.shadow.includes('rgba(55, 190, 255, 0.25)'), `${label}: the native focus ring should remain visible`);
+                assert.ok(before.equals(after), `${label}: Chrome autofill visibly changed the search input`);
+                await cdp.send('CSS.forcePseudoState', { nodeId: nodeIds[index], forcedPseudoClasses: [] });
+            }
+
+            try {
+                for (const dark of [false, true]) {
+                    await page.evaluate(value => document.documentElement.classList.toggle('dark-mode', value), dark);
+                    await capture(0, 'ebay', dark, true);
+                    await capture(1, 'order', dark, false);
+                }
+            } finally {
+                await page.evaluate(value => document.documentElement.classList.toggle('dark-mode', value), initialDark);
+                await cdp.detach();
+            }
+            await page.locator('#adsearch-popup input[name=reset]').click();
+        });
+
         await step('Elastic alignment and subject-only parity with native quick search', async () => {
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
             await page.evaluate(() => rcmail.set_searchscope('base'));
