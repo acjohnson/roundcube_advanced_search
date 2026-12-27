@@ -72,7 +72,7 @@ def seed(client):
         append(client, 'INBOX', subject, identifier, index + 20, body=f'Disposable native-action fixture: {subject}.')
 
     subject_probes = [
-        ('eBay order confirmation', 'subject-both', 'A subject search probe.'),
+        ('eBay: order confirmation', 'subject-both', 'A subject search probe.'),
         ('Order update from eBay', 'subject-reversed', 'A subject search probe.'),
         ('eBay shipment', 'subject-ebay', 'A subject search probe.'),
         ('Order confirmation', 'subject-order', 'A subject search probe.'),

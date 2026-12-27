@@ -54,10 +54,16 @@ test('Git archives embed the deployed revision without hardcoding it', () => {
     assert.ok(readme.includes('composer show acjohnson/advanced_search'));
 });
 
-test('subject search guidance distinguishes native sender and subject fields', () => {
+test('subject search guidance distinguishes native sender and subject fields and explains phrases', () => {
     const labels = fs.readFileSync(path.join(root, 'localization/en_US.inc'), 'utf8');
-    assert.match(labels, /subject_search_hint.*Subject Contains searches only the subject.*From by default/);
+    const config = fs.readFileSync(path.join(root, 'config.inc.php.dist'), 'utf8');
+    assert.match(labels, /subject_search_hint.*Subject Contains searches only the subject.*Unquoted words must all occur.*quotes for an exact phrase.*From by default.*Subject or From/);
+    assert.match(labels, /SUBJECT_OR_FROM.*Subject or From/);
+    assert.match(config, /'prefered_criteria'.*'SUBJECT', 'SUBJECT_OR_FROM'/);
+    assert.match(config, /'SUBJECT_OR_FROM' => 'Subject or From'/);
     assert.ok(readme.includes('**From** `ebay` **And** **Subject Contains** `order`'));
+    assert.ok(readme.includes('**Subject or From**'));
+    assert.ok(readme.includes('`"ebay order"`'));
     assert.ok(readme.includes('Subject and From'));
 });
 
