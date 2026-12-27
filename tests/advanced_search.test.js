@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '..');
 const pluginSource = fs.readFileSync(path.join(root, 'advanced_search.js'), 'utf8');
 const jqueryUiSource = fs.readFileSync(require.resolve('jquery-ui-dist/jquery-ui.js'), 'utf8');
 
-const fields = '<select name="filter"><option value="SUBJECT">Subject</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option></select>'
+const fields = '<select name="filter"><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option></select>'
     + '<label><input type="checkbox" name="not">Not</label>'
     + '<input name="filter-val" type="text">'
     + '<label><input type="checkbox" name="filter-exclude">Exclude</label>'
@@ -200,6 +200,24 @@ test('dialog fields, validation and saved search loading work with jQuery UI', (
     assert.equal($('#adsearch-popup tr.adv-search-criteria').last().find('[name=filter-val]').val(), 'saved');
     assert.equal($('#adsearch-popup tr.adv-search-criteria').last().find('[name=method]').val(), 'or');
     assert.equal($('#adsearch-popup input.delete_search').css('display') !== 'none', true);
+    close(ctx);
+});
+
+test('subject and native-equivalent fields submit unmodified multiword and quoted values', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    openSearch(ctx);
+    const field = $('#adsearch-popup tr.adv-search-criteria').first();
+    field.find('[name=filter]').val('SUBJECT').trigger('change');
+    field.find('[name=filter-val]').val('ebay order');
+    $('#adsearch-popup form').trigger('submit');
+    assert.deepEqual({ ...calls(ctx, 'request').at(-1)[2].search[0] }, { filter: 'SUBJECT', 'filter-val': 'ebay order', not: false, excluded: false });
+    rcmail.triggerEvent('plugin.search_complete', false);
+    field.find('[name=filter]').val('SUBJECT_OR_FROM').trigger('change');
+    field.find('[name=filter-val]').val('"ebay order"');
+    assert.equal(field.find('[name=filter-val]').prop('disabled'), false);
+    $('#adsearch-popup form').trigger('submit');
+    assert.deepEqual({ ...calls(ctx, 'request').at(-1)[2].search[0] }, { filter: 'SUBJECT_OR_FROM', 'filter-val': '"ebay order"', not: false, excluded: false });
     close(ctx);
 });
 

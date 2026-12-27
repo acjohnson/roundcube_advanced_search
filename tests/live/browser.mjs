@@ -97,29 +97,42 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
         return (await rows()).map(row => row.subject).sort();
     }
 
-    async function advancedSearch(folder, firstFilter, secondFilter, count) {
+    async function advancedCriteria(folder, criteria, count) {
         await openDialog();
         await page.locator('#adsearch-popup select[name=folder]').selectOption(folder);
-        const first = page.locator('#adsearch-popup tr.adv-search-criteria').first();
-        await first.locator('select[name=filter]').selectOption(firstFilter);
-        await first.locator('input[name=filter-val]').fill('ebay');
-        const second = page.locator('#adsearch-popup tr.adv-search-criteria').nth(1);
-        await second.locator('select[name=filter]').selectOption(secondFilter);
-        await second.locator('input[name=filter-val]').fill('order');
-        await second.locator('select[name=method]').selectOption('and');
+        const criteriaRows = page.locator('#adsearch-popup tr.adv-search-criteria');
+        while (await criteriaRows.count() > criteria.length) await criteriaRows.nth(criteria.length).locator('button[name=delete]').click();
+        for (let index = 0; index < criteria.length; index++) {
+            if (await criteriaRows.count() <= index) await criteriaRows.last().locator('button[name=add]').click();
+            const row = criteriaRows.nth(index);
+            const criterion = criteria[index];
+            await row.locator('select[name=filter]').selectOption(criterion.filter);
+            await row.locator('input[name=filter-val]').fill(criterion.value);
+            if (index > 0) await row.locator('select[name=method]').selectOption(criterion.method || 'and');
+            await row.locator('[name=not]').setChecked(!!criterion.not);
+            await row.locator('[name=filter-exclude]').setChecked(!!criterion.excluded);
+        }
         const response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
         await page.locator('#adsearch-popup input[name=search]').first().click();
         const advanced = await response;
         assert.equal(advanced.status(), 200);
         const data = new URLSearchParams(advanced.request().postData());
         assert.equal(data.get('folder'), folder);
-        assert.equal(data.get('search[0][filter]'), firstFilter);
-        assert.equal(data.get('search[0][filter-val]'), 'ebay');
-        assert.equal(data.get('search[1][filter]'), secondFilter);
-        assert.equal(data.get('search[1][filter-val]'), 'order');
-        assert.equal(data.get('search[1][method]'), 'and');
-        await page.waitForFunction(count => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.busy && rcmail.env.messagecount === count && document.querySelectorAll('#messagelist tr.message').length === count, count);
+        assert.equal(data.get('sub_folders'), 'false');
+        for (let index = 0; index < criteria.length; index++) {
+            const criterion = criteria[index];
+            assert.equal(data.get(`search[${index}][filter]`), criterion.filter);
+            assert.equal(data.get(`search[${index}][filter-val]`), criterion.value);
+            if (index > 0) assert.equal(data.get(`search[${index}][method]`), criterion.method || 'and');
+            assert.equal(data.get(`search[${index}][not]`), criterion.not ? 'true' : 'false');
+            assert.equal(data.get(`search[${index}][excluded]`), criterion.excluded ? 'true' : 'false');
+        }
+        await page.waitForFunction(count => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.env.advanced_search_incomplete && !rcmail.busy && rcmail.env.messagecount === count && document.querySelectorAll('#messagelist tr.message').length === count, count);
         return { subjects: (await rows()).map(row => row.subject).sort(), response: await advanced.text() };
+    }
+
+    function advancedSearch(folder, firstFilter, secondFilter, count) {
+        return advancedCriteria(folder, [{ filter: firstFilter, value: 'ebay' }, { filter: secondFilter, value: 'order' }], count);
     }
 
     async function search(folder, value, count = 1) {
@@ -237,13 +250,13 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
             await page.evaluate(() => rcmail.set_searchscope('base'));
             const nativeDefault = await quickSearch('ebay order', 4, ['subject', 'from']);
-            assert.deepEqual(nativeDefault, ['Order received', 'Order reference', 'Order update from eBay', 'eBay order confirmation'].sort());
+            assert.deepEqual(nativeDefault, ['Order received', 'Order reference', 'Order update from eBay', 'eBay: order confirmation'].sort());
             await page.evaluate(() => rcmail.set_searchmods({ subject: 1 }));
             const nativeSubjects = await quickSearch('ebay order', 3, ['subject']);
-            assert.deepEqual(nativeSubjects, ['Order reference', 'Order update from eBay', 'eBay order confirmation'].sort());
+            assert.deepEqual(nativeSubjects, ['Order reference', 'Order update from eBay', 'eBay: order confirmation'].sort());
 
             await openDialog();
-            assert.match(await page.locator('#adsearch-popup .adv-search-hint').innerText(), /Subject Contains searches only the subject.*From by default/);
+            assert.match(await page.locator('#adsearch-popup .adv-search-hint').innerText(), /Subject Contains searches only the subject.*Unquoted words must all occur.*quotes for an exact phrase.*From by default.*Subject or From/);
             await page.locator('#adsearch-popup select[name=folder]').selectOption('INBOX');
             const first = page.locator('#adsearch-popup tr.adv-search-criteria').first();
             await first.locator('select[name=filter]').selectOption('SUBJECT');
@@ -280,7 +293,7 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.waitForFunction(() => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.busy && rcmail.env.messagecount === 6 && document.querySelectorAll('#messagelist tr.message').length === 6);
             const orSubjects = (await rows()).map(row => row.subject).sort();
             report.subjectSearch.or = orSubjects;
-            assert.deepEqual(orSubjects, ['Order confirmation', 'Order received', 'Order reference', 'Order update from eBay', 'eBay order confirmation', 'eBay shipment'].sort());
+            assert.deepEqual(orSubjects, ['Order confirmation', 'Order received', 'Order reference', 'Order update from eBay', 'eBay: order confirmation', 'eBay shipment'].sort());
             const from = await advancedSearch('INBOX', 'HEADER FROM', 'SUBJECT', 1);
             report.subjectSearch.fromAndSubject = from.subjects;
             assert.deepEqual(from.subjects, ['Order received']);
@@ -296,7 +309,54 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await quickSearch('ebay order', 4, ['subject', 'from']);
         });
 
-        await step('sender-only eBay order reproduces zero subject matches and the From workaround', async () => {
+        await step('Inbox single multiword Subject Contains and explicit native Subject or From', async () => {
+            await page.evaluate(() => rcmail.clear_messages());
+            const single = await advancedCriteria('INBOX', [{ filter: 'SUBJECT', value: 'ebay order' }], 3);
+            assert.deepEqual(single.subjects, report.subjectSearch.nativeSubjectOnly);
+            assert.deepEqual(single.subjects, report.subjectSearch.advanced);
+            assert.ok(single.subjects.includes('eBay: order confirmation'), 'unquoted terms must match even with punctuation between them');
+            assert.ok(single.subjects.includes('Order update from eBay'), 'unquoted terms must match in reverse order');
+            assert.ok(!single.subjects.includes('Order received'), 'Subject Contains must not silently include From');
+            report.subjectSearch.single = single.subjects;
+            await openDialog();
+            assert.equal(await page.locator('#adsearch-popup tr.adv-search-criteria').count(), 1);
+            assert.equal(await page.locator('#adsearch-popup input[name=filter-val]').inputValue(), 'ebay order');
+            await shot('subject-single-search');
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1 }));
+            const nativePhrase = await quickSearch('"ebay order"', 0, ['subject']);
+            const phrase = await advancedCriteria('INBOX', [{ filter: 'SUBJECT', value: '"ebay order"' }], 0);
+            assert.deepEqual(phrase.subjects, nativePhrase);
+            assert.match(phrase.response, /searchnomatch|Search returned no matches/);
+            report.subjectSearch.quoted = { native: nativePhrase, advanced: phrase.subjects };
+            await openDialog();
+            await shot('subject-quoted-search');
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+
+            const nativePositivePhrase = await quickSearch('"order confirmation"', 2, ['subject']);
+            const positivePhrase = await advancedCriteria('INBOX', [{ filter: 'SUBJECT', value: '"order confirmation"' }], 2);
+            assert.deepEqual(nativePositivePhrase, ['Order confirmation', 'eBay: order confirmation'].sort());
+            assert.deepEqual(positivePhrase.subjects, nativePositivePhrase);
+            report.subjectSearch.positiveQuoted = positivePhrase.subjects;
+
+            await openDialog();
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1, from: 1 }));
+            const nativeDefault = await quickSearch('ebay order', 4, ['subject', 'from']);
+            const combined = await advancedCriteria('INBOX', [{ filter: 'SUBJECT_OR_FROM', value: 'ebay order' }], 4);
+            assert.deepEqual(combined.subjects, nativeDefault);
+            assert.deepEqual(combined.subjects, report.subjectSearch.nativeDefault);
+            assert.ok(combined.subjects.includes('Order received'), 'native-equivalent criterion must include sender-only matches');
+            report.subjectSearch.subjectOrFrom = combined.subjects;
+            await openDialog();
+            assert.equal(await page.locator('#adsearch-popup select[name=filter] option[value=SUBJECT_OR_FROM]').textContent(), 'Subject or From');
+            await shot('subject-or-from');
+            await page.locator('#adsearch-popup input[name=reset]').click();
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+        });
+
+        await step('sender-only eBay order reproduces zero subject matches and explicit native matching', async () => {
             await page.goto(base + '/?_task=mail&_mbox=Archive', { waitUntil: 'networkidle' });
             const native = await quickSearch('ebay order', 1, ['subject', 'from']);
             assert.deepEqual(native, ['Order confirmed']);
@@ -310,9 +370,13 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await openDialog();
             await shot('sender-subject-zero');
             await page.evaluate(() => rcmail.clear_messages());
+            const combined = await advancedCriteria('Archive', [{ filter: 'SUBJECT_OR_FROM', value: 'ebay order' }], 1);
+            assert.deepEqual(combined.subjects, native);
+            await openDialog();
+            await page.evaluate(() => rcmail.clear_messages());
             const from = await advancedSearch('Archive', 'HEADER FROM', 'SUBJECT', 1);
             assert.deepEqual(from.subjects, native);
-            report.senderOnly = { folder: 'Archive', native, subjectOnly: subject.subjects, fromAndSubject: from.subjects,
+            report.senderOnly = { folder: 'Archive', native, subjectOnly: subject.subjects, subjectOrFrom: combined.subjects, fromAndSubject: from.subjects,
                 sender: inspect(python, imapPort).Archive.find(message => message.subject === 'Order confirmed')?.from };
             assert.equal(report.senderOnly.sender, 'eBay <orders@ebay.com>');
             await openDialog();

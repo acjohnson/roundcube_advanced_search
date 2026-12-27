@@ -561,11 +561,71 @@ class advanced_search extends rcube_plugin
     }
 
     /**
+     * Split subject text on unquoted whitespace. Quoted phrases stay together;
+     * embedded literal quotes and escaped quotes are preserved for IMAP escaping.
+     *
+     * @param string $value
+     *
+     * @return array
+     */
+    private function subject_terms($value)
+    {
+        $terms = [];
+        $token = '';
+        $quoted = false;
+        $length = strlen($value);
+        $flush = static function () use (&$terms, &$token) {
+            if ($token !== '') {
+                $term = $token;
+                if (strlen($term) > 1 && $term[0] === '"' && substr($term, -1) === '"') {
+                    $term = substr($term, 1, -1);
+                }
+                $term = str_replace('\\"', '"', $term);
+                if ($term !== '') {
+                    $terms[] = $term;
+                }
+            }
+            $token = '';
+        };
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $value[$i];
+            if ($char === '\\' && $i + 1 < $length && ($value[$i + 1] === '"' || $value[$i + 1] === '\\')) {
+                $token .= $char . $value[++$i];
+                continue;
+            }
+            if ($char === '"') {
+                if ($quoted) {
+                    $quoted = false;
+                } else {
+                    $closing = $i + 1;
+                    for (; $closing < $length; $closing++) {
+                        if ($value[$closing] === '\\' && $closing + 1 < $length && ($value[$closing + 1] === '"' || $value[$closing + 1] === '\\')) {
+                            $closing++;
+                        } elseif ($value[$closing] === '"') {
+                            break;
+                        }
+                    }
+                    $quoted = $closing < $length;
+                }
+                $token .= $char;
+            } elseif (!$quoted && strpos(" \t\n\r\v\f", $char) !== false) {
+                $flush();
+            } else {
+                $token .= $char;
+            }
+        }
+        $flush();
+
+        return $terms;
+    }
+
+    /**
      * This function generates the IMAP compatible search query based on the request data (by javascript).
      *
      * @param array $search_part The raw criterion sent by JavaScript
      *
-     * @return string|int
+     * @return array|int
      */
     private function process_search_part($search_part)
     {
@@ -580,14 +640,36 @@ class advanced_search extends rcube_plugin
         // This equivalent spelling prevents Roundcube's skip_deleted option from
         // implicitly adding UNDELETED to an explicit search for deleted messages.
         if ($filter === 'DELETED') {
-            return $negated ? 'UNDELETED' : 'NOT UNDELETED';
+            return ['command' => $negated ? 'UNDELETED' : 'NOT UNDELETED', 'group' => false];
         }
-        // Roundcube's quick search uses HEADER SUBJECT, including for repeated
-        // subject headers; IMAP SUBJECT can inspect only the envelope subject.
+
+        if ($filter === 'SUBJECT' || $filter === 'SUBJECT_OR_FROM') {
+            $terms = $this->subject_terms($value);
+            if (!$terms) {
+                return 1;
+            }
+            $commands = [];
+            foreach ($terms as $term) {
+                $escaped = rcube_imap_generic::escape($term);
+                // Roundcube's quick search uses HEADER SUBJECT, including for repeated
+                // subject headers; IMAP SUBJECT can inspect only the envelope subject.
+                $commands[] = $filter === 'SUBJECT_OR_FROM'
+                    ? 'OR HEADER SUBJECT ' . $escaped . ' HEADER FROM ' . $escaped
+                    : 'HEADER SUBJECT ' . $escaped;
+            }
+            $command = implode(' ', $commands);
+            $group = count($commands) > 1 || $filter === 'SUBJECT_OR_FROM';
+            if ($negated) {
+                $command = 'NOT ' . ($group ? '(' . $command . ')' : $command);
+                $group = false;
+            }
+            return ['command' => $command, 'group' => $group];
+        }
+
         $command = $negated ? 'NOT ' : '';
-        $command .= $filter === 'SUBJECT' ? 'HEADER SUBJECT' : $filter;
+        $command .= $filter;
         if ($flag) {
-            return $command;
+            return ['command' => $command, 'group' => false];
         }
 
         if (in_array($filter, (array) ($this->config['date_criteria'] ?? []), true)) {
@@ -621,10 +703,10 @@ class advanced_search extends rcube_plugin
             }
             $command .= ' ' . $this->quote($value);
         } else {
-            $command .= ' ' . ($filter === 'SUBJECT' ? rcube_imap_generic::escape($value) : $this->quote($value));
+            $command .= ' ' . $this->quote($value);
         }
 
-        return $command;
+        return ['command' => $command, 'group' => false];
     }
 
     /**
@@ -653,7 +735,7 @@ class advanced_search extends rcube_plugin
             if ($part_command === 1) {
                 continue;
             }
-            $command[] = ['method' => $part['method'], 'command' => $part_command];
+            $command[] = ['method' => $part['method'], 'command' => $part_command['command'], 'group' => $part_command['group']];
         }
 
         return $this->build_search_string($command);
@@ -672,12 +754,12 @@ class advanced_search extends rcube_plugin
         $group = [];
         foreach ($command_array as $part) {
             if ($part['method'] === 'or' && $group) {
-                $group[] = $part['command'];
+                $group[] = $part;
             } else {
                 if ($group) {
                     $groups[] = $group;
                 }
-                $group = [$part['command']];
+                $group = [$part];
             }
         }
         if ($group) {
@@ -686,12 +768,15 @@ class advanced_search extends rcube_plugin
 
         $commands = [];
         foreach ($groups as $group) {
-            $command = array_pop($group);
-            $first = true;
+            $right = array_pop($group);
+            $command = $right['command'];
+            $right_group = $right['group'];
             while ($group) {
-                $right = $first ? $command : '(' . $command . ')';
-                $command = 'OR ' . array_pop($group) . ' ' . $right;
-                $first = false;
+                $left = array_pop($group);
+                $left_command = $left['group'] ? '(' . $left['command'] . ')' : $left['command'];
+                $right_command = $right_group ? '(' . $command . ')' : $command;
+                $command = 'OR ' . $left_command . ' ' . $right_command;
+                $right_group = true;
             }
             $commands[] = $command;
         }

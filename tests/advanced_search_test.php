@@ -260,7 +260,7 @@ function plugin()
     $plugin = new advanced_search();
     property($plugin, 'rc', $rc);
     property($plugin, 'config', [
-        'criteria' => array_fill_keys(['SUBJECT', 'BODY', 'HEADER FROM', 'SEEN', 'DELETED', 'SINCE', 'LARGER', 'SMALLER', 'FLAGGED'], ''),
+        'criteria' => array_fill_keys(['SUBJECT', 'SUBJECT_OR_FROM', 'BODY', 'HEADER FROM', 'SEEN', 'DELETED', 'SINCE', 'LARGER', 'SMALLER', 'FLAGGED'], ''),
         'flag_criteria' => ['SEEN', 'DELETED', 'FLAGGED'],
         'date_criteria' => ['SINCE'],
         'size_criteria' => ['LARGER', 'SMALLER'],
@@ -369,9 +369,44 @@ try {
 
     [$plugin] = plugin();
     same('HEADER SUBJECT test', $plugin->get_search_query([part('SUBJECT', 'test')]), 'single criterion uses native subject header search');
-    same('HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([
-        part('SUBJECT', 'ebay'), part('SUBJECT', 'order'),
-    ]), 'subject AND matches native quick search restricted to Subject');
+    $separate_subjects = $plugin->get_search_query([part('SUBJECT', 'ebay'), part('SUBJECT', 'order')]);
+    same('HEADER SUBJECT ebay HEADER SUBJECT order', $separate_subjects, 'subject AND matches native quick search restricted to Subject');
+    same($separate_subjects, $plugin->get_search_query([part('SUBJECT', 'ebay order')]), 'the exact single Inbox field matches separate subject AND');
+    same($separate_subjects, $plugin->get_search_query([part('SUBJECT', "  ebay\t  order  ")]), 'whitespace is split and trimmed like quick search');
+    same('HEADER SUBJECT "ebay order"', $plugin->get_search_query([part('SUBJECT', '"ebay order"')]), 'quoted words stay an exact subject phrase');
+    same('HEADER SUBJECT ebay HEADER SUBJECT "order confirmation"', $plugin->get_search_query([part('SUBJECT', 'ebay "order confirmation"')]), 'mixed words and quoted phrase');
+    same('HEADER SUBJECT "a b" HEADER SUBJECT c', $plugin->get_search_query([part('SUBJECT', '"a b" c')]), 'phrase then term');
+    same('HEADER SUBJECT "say \\"hello\\""', $plugin->get_search_query([part('SUBJECT', '"say \\"hello\\""')]), 'escaped quotes inside a phrase stay literal');
+    same('', $plugin->get_search_query([part('SUBJECT', '""')]), 'empty quoted phrase is ignored');
+    same('HEADER SUBJECT AND HEADER SUBJECT OR', $plugin->get_search_query([part('SUBJECT', 'AND OR')]), 'row controls, not literal words, provide boolean operators');
+    same('NOT (HEADER SUBJECT ebay HEADER SUBJECT order)', $plugin->get_search_query([part('SUBJECT', 'ebay order', 'and', true)]), 'Not negates the whole subject field');
+    same('OR (HEADER SUBJECT ebay HEADER SUBJECT order) BODY "x"', $plugin->get_search_query([
+        part('SUBJECT', 'ebay order'), part('BODY', 'x', 'or'),
+    ]), 'multiword subject is grouped as the left OR operand');
+    same('OR BODY "x" (HEADER SUBJECT ebay HEADER SUBJECT order)', $plugin->get_search_query([
+        part('BODY', 'x'), part('SUBJECT', 'ebay order', 'or'),
+    ]), 'multiword subject is grouped as the right OR operand');
+    same('OR HEADER SUBJECT ebay HEADER FROM ebay OR HEADER SUBJECT order HEADER FROM order', $plugin->get_search_query([
+        part('SUBJECT_OR_FROM', 'ebay order'),
+    ]), 'Subject or From matches native Inbox headers for each term');
+    same('OR HEADER SUBJECT ebay HEADER FROM ebay OR HEADER SUBJECT order HEADER FROM order', $plugin->get_search_query([
+        part('SUBJECT_OR_FROM', 'ebay'), part('SUBJECT_OR_FROM', 'order'),
+    ]), 'separate Subject or From fields match the single field');
+    same('OR HEADER SUBJECT "ebay order" HEADER FROM "ebay order"', $plugin->get_search_query([
+        part('SUBJECT_OR_FROM', '"ebay order"'),
+    ]), 'Subject or From preserves quoted phrases in each header');
+    same('NOT (OR HEADER SUBJECT ebay HEADER FROM ebay)', $plugin->get_search_query([
+        part('SUBJECT_OR_FROM', 'ebay', 'and', true),
+    ]), 'Not negates the entire Subject or From predicate');
+    same('NOT (OR HEADER SUBJECT ebay HEADER FROM ebay OR HEADER SUBJECT order HEADER FROM order)', $plugin->get_search_query([
+        part('SUBJECT_OR_FROM', 'ebay order', 'and', true),
+    ]), 'Not negates all Subject or From terms together');
+    same('OR (OR HEADER SUBJECT ebay HEADER FROM ebay) BODY "x"', $plugin->get_search_query([
+        part('SUBJECT_OR_FROM', 'ebay'), part('BODY', 'x', 'or'),
+    ]), 'Subject or From is atomic when used in an outer OR');
+    same('HEADER SUBJECT ' . rcube_imap_generic::escape('café') . ' HEADER SUBJECT order', $plugin->get_search_query([
+        part('SUBJECT', 'café order'),
+    ]), 'UTF-8 terms retain native IMAP literal escaping');
     same('HEADER FROM "ebay" HEADER SUBJECT order', $plugin->get_search_query([
         part('HEADER FROM', 'ebay'), part('SUBJECT', 'order'),
     ]), 'sender and subject can be combined to find a native default sender match');
@@ -397,8 +432,10 @@ try {
     same(0, $plugin->get_search_query([part('LARGER', '1.1 B')]), 'fractional byte');
     same(0, $plugin->get_search_query([part('LARGER', '5G')]), 'IMAP size overflow');
     same('HEADER FROM "x@example.com"', $plugin->get_search_query([part('HEADER FROM', ' x@example.com, ')]), 'email trimming');
-    same('HEADER SUBJECT "a \\"b\\""', $plugin->get_search_query([part('SUBJECT', 'a "b"')]), 'IMAP quote escaping');
-    same('HEADER SUBJECT "a b"', $plugin->get_search_query([part('SUBJECT', "a\r\nb")]), 'newline neutralization');
+    same('HEADER SUBJECT a HEADER SUBJECT b', $plugin->get_search_query([part('SUBJECT', 'a "b"')]), 'quotes around a single word do not become literal');
+    same('HEADER SUBJECT a HEADER SUBJECT "\\"b\\""', $plugin->get_search_query([part('SUBJECT', 'a \\"b\\"')]), 'escaped literal quotes are safely escaped for IMAP');
+    same('HEADER SUBJECT a HEADER SUBJECT b', $plugin->get_search_query([part('SUBJECT', "a\r\nb")]), 'newline neutralization still separates terms');
+    same('BODY "a b"', $plugin->get_search_query([part('BODY', 'a b')]), 'non-subject fields retain literal multiword behavior');
     same('', $plugin->get_search_query([part('SUBJECT', 'ignored', 'and', false, true)]), 'excluded criterion');
     same('', $plugin->get_search_query([part('SUBJECT', '')]), 'empty criterion');
     same(0, $plugin->get_search_query([part('UNSUPPORTED', 'x')]), 'unknown criterion');

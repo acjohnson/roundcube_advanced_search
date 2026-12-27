@@ -48,10 +48,10 @@ Download the [fork's default-branch archive](https://github.com/acjohnson/roundc
 
 ## Configuration
 
-* Configure the available search criteria and the default Roundcube menu for the search button in `config.inc.php`.
+* Configure the available search criteria and the default Roundcube menu for the search button in `config.inc.php`. If you override `criteria` and `prefered_criteria` in an older custom config, add `SUBJECT_OR_FROM` to both to expose the Subject or From option.
 * The `LARGER` and `SMALLER` criteria accept bytes or sizes such as `1 KB`, `1.5 MB` and `2 GB`.
-* Use separate `Subject Contains` fields joined by `And` to require each term anywhere in the subject; a single field containing `ebay order` searches for that phrase. Subject searches use the same `HEADER SUBJECT` criterion as Roundcube's quick search when it is restricted to Subject.
-* Roundcube's default quick search checks **Subject and From** in Inbox (and Subject and To in Sent/Drafts); its search-options menu can change these fields. If `ebay order` finds mail from `eBay` with `order` only in the subject, use **From** `ebay` **And** **Subject Contains** `order` in Advanced Search. The `From` field accepts partial sender text such as `ebay`; two `Subject Contains` fields intentionally will not match that message.
+* `Subject Contains` searches only the subject. Unquoted words must all occur anywhere in it, in any order: one field containing `ebay order` is equivalent to separate `Subject Contains` fields `ebay` **And** `order`. Put quotes around `"ebay order"` to require that exact phrase in that order. Both forms use Roundcube's native `HEADER SUBJECT` criterion; use the row controls for `And`, `Or` and `Not`.
+* Roundcube's default quick search checks **Subject and From** in Inbox (and Subject and To in Sent/Drafts); its search-options menu can change these fields. Choose **Subject or From** in Advanced Search to match that Inbox default: each unquoted term may occur in either header, and all terms are required. For example, it finds a message from `eBay` with `order` only in the subject; **Subject Contains** intentionally does not. The separate **From** `ebay` **And** **Subject Contains** `order` criteria are still available for explicitly requiring that split. The `From` field accepts partial sender text such as `ebay`.
 * Advanced Search defaults to the current folder; select `All Folders` to match a quick search configured to search everywhere.
 * Folder headers and the folder column can be enabled independently in Settings → Advanced Search.
 
