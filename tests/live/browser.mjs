@@ -27,6 +27,18 @@ async function waitFor(check, message, timeout = 12000) {
     throw new Error(message);
 }
 
+function uidOf(row) {
+    const match = String(row.uid).match(/^(?:rcmrow)?(\d+)/i);
+    return match ? Number(match[1]) : null;
+}
+
+function expandUids(value) {
+    return (value || '').split(',').flatMap(part => {
+        const [start, end = start] = part.split(':').map(Number);
+        return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+    });
+}
+
 function smtpFiles(directory) {
     return fs.existsSync(directory) ? fs.readdirSync(directory).filter(file => file.endsWith('.eml')).map(file => ({ file, text: fs.readFileSync(path.join(directory, file), 'utf8') })) : [];
 }
@@ -107,14 +119,21 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             const row = criteriaRows.nth(index);
             const criterion = criteria[index];
             await row.locator('select[name=filter]').selectOption(criterion.filter);
-            await row.locator('input[name=filter-val]').fill(criterion.value);
+            if (criterion.value !== undefined && !(await row.locator('input[name=filter-val]').isDisabled())) {
+                if (['DATE_RANGE', 'SENT_DATE_RANGE'].includes(criterion.filter) && criterion.value.includes('..')) {
+                    const [start, end] = criterion.value.split('..');
+                    await row.locator('input[name=filter-val]').fill(start);
+                    await row.locator('input[name=date-to]').fill(end);
+                } else { await row.locator('input[name=filter-val]').fill(criterion.value); }
+            }
             if (index > 0) await row.locator('select[name=method]').selectOption(criterion.method || 'and');
             await row.locator('[name=not]').setChecked(!!criterion.not);
             await row.locator('[name=filter-exclude]').setChecked(!!criterion.excluded);
         }
-        const response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
-        await page.locator('#adsearch-popup input[name=search]').first().click();
-        const advanced = await response;
+        const [advanced] = await Promise.all([
+            page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST'),
+            page.locator('#adsearch-popup input[name=search]').first().click(),
+        ]);
         assert.equal(advanced.status(), 200);
         const data = new URLSearchParams(advanced.request().postData());
         assert.equal(data.get('folder'), folder);
@@ -122,7 +141,7 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
         for (let index = 0; index < criteria.length; index++) {
             const criterion = criteria[index];
             assert.equal(data.get(`search[${index}][filter]`), criterion.filter);
-            assert.equal(data.get(`search[${index}][filter-val]`), criterion.value);
+            assert.equal(data.get(`search[${index}][filter-val]`), criterion.value || '');
             if (index > 0) assert.equal(data.get(`search[${index}][method]`), criterion.method || 'and');
             assert.equal(data.get(`search[${index}][not]`), criterion.not ? 'true' : 'false');
             assert.equal(data.get(`search[${index}][excluded]`), criterion.excluded ? 'true' : 'false');
@@ -428,6 +447,195 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.goto(base + '/?_task=mail&_mbox=INBOX', { waitUntil: 'networkidle' });
         });
 
+        await step('Search within results narrows native and Advanced results without rebuilding them', async () => {
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1, from: 1 }));
+            const native = await quickSearch('ebay order', 4, ['subject', 'from']);
+            const nativeUids = (await rows()).map(uidOf);
+            assert.equal(nativeUids.filter(Boolean).length, 4);
+            const nativeToken = (await env()).search;
+            await page.locator('.advanced-search-within').first().waitFor({ state: 'visible' });
+            await page.locator('.advanced-search-within').first().click();
+            await page.locator('#adsearch-popup').waitFor({ state: 'visible' });
+            assert.equal(await page.locator('#adsearch-popup input[name=filter-val]').first().inputValue(), '');
+            assert.equal(await page.locator('#adsearch-popup .adv-search-refinement').isVisible(), true);
+            await page.locator('#adsearch-popup select[name=filter]').first().selectOption('SUBJECT');
+            await page.locator('#adsearch-popup input[name=filter-val]').first().fill('confirmation');
+            const firstResponse = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            const first = await firstResponse;
+            assert.equal(first.status(), 200);
+            const payload = new URLSearchParams(first.request().postData());
+            assert.equal(payload.get('within_results'), 'true');
+            assert.equal(payload.get('_search'), nativeToken);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1 && document.querySelectorAll('#messagelist tr.message').length === 1);
+            const narrowed = await rows();
+            assert.deepEqual(narrowed.map(row => row.subject), ['eBay: order confirmation']);
+            const narrowedUid = uidOf(narrowed[0]);
+            assert.ok(nativeUids.includes(narrowedUid));
+            const refinedToken = (await env()).search;
+            assert.notEqual(refinedToken, nativeToken);
+            await openDialog();
+            await page.locator('#save_the_search').click();
+            await page.locator('.advanced-search-save input').fill('eBay refinement');
+            await page.locator('.saveTheSearch .ui-dialog-buttonpane button').first().click();
+            await page.waitForFunction(() => [...document.querySelectorAll('#select_saved_search option')].some(option => option.value === 'eBay refinement'));
+            await page.locator('.advanced-search-within').first().click();
+            await page.locator('#adsearch-popup select[name=filter]').first().selectOption('SUBJECT');
+            await page.locator('#adsearch-popup input[name=filter-val]').first().fill('missing');
+            const secondResponse = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            const second = await secondResponse;
+            assert.equal(second.status(), 200);
+            assert.equal(new URLSearchParams(second.request().postData()).get('_search'), refinedToken);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 0 && document.querySelectorAll('#messagelist tr.message').length === 0);
+            const log = path.join(runtime, 'run', 'roundcube', 'logs', 'imap.log');
+            const commands = await waitFor(() => {
+                if (!fs.existsSync(log)) return false;
+                const lines = fs.readFileSync(log, 'utf8').split('\n').filter(line => /C: A\d+ (?:UID )?(?:SEARCH|SORT) .*HEADER SUBJECT (?:confirmation|missing)/i.test(line));
+                return lines.length >= 2 && lines;
+            }, 'IMAP did not log both refinement searches');
+            const firstCommand = commands.find(line => /HEADER SUBJECT confirmation/i.test(line));
+            const secondCommand = commands.find(line => /HEADER SUBJECT missing/i.test(line));
+            const firstUids = expandUids(firstCommand.match(/\bUID ([0-9,:]+)/i)?.[1]);
+            const secondUids = expandUids(secondCommand.match(/\bUID ([0-9,:]+)/i)?.[1]);
+            assert.deepEqual(firstUids.sort((a, b) => a - b), nativeUids.slice().sort((a, b) => a - b));
+            assert.deepEqual(secondUids, [narrowedUid]);
+            await openDialog();
+            await page.locator('#adsearch-popup input[name=reset]').click();
+            await page.locator('#select_saved_search').selectOption('eBay refinement');
+            await page.waitForFunction(() => document.querySelector('#adsearch-popup input[name=filter-val]').value === 'confirmation');
+            assert.match(await page.locator('#adsearch-popup .adv-search-refinement').innerText(), /Includes the previous search/);
+            await page.locator('.saved-search-run').click();
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1 && document.querySelector('#messagelist tr.message td.subject')?.innerText.includes('eBay: order confirmation'));
+            await openDialog();
+            await page.locator('#adsearch-popup input[name=filter-val]').first().fill('order');
+            const [edited] = await Promise.all([
+                page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST'),
+                page.locator('#adsearch-popup input[name=search]').first().click(),
+            ]);
+            assert.equal(new URLSearchParams(edited.request().postData()).get('saved_name'), 'eBay refinement');
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 4 && document.querySelectorAll('#messagelist tr.message').length === 4);
+            assert.deepEqual((await rows()).map(row => row.subject).sort(), native.slice().sort());
+            report.refinement = { native, nativeToken, refinedToken, narrowed: 'eBay: order confirmation', second: 0, nativeUids, narrowedUid, imap: [firstCommand, secondCommand], savedRun: 1, savedEdit: 4 };
+            await openDialog();
+            await page.locator('#adsearch-popup input.delete_search').click();
+            await page.locator('.ui-dialog-buttonpane').getByRole('button', { name: 'Delete', exact: true }).click();
+            await page.waitForFunction(() => ![...document.querySelectorAll('#select_saved_search option')].some(option => option.value === 'eBay refinement'));
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+        });
+
+        await step('attachment presence and no attachment use native Roundcube semantics', async () => {
+            const withAttachment = await advancedCriteria('INBOX', [{ filter: 'SUBJECT', value: 'Feature' }, { filter: 'HAS_ATTACHMENT' }], 1);
+            assert.deepEqual(withAttachment.subjects, ['Feature attachment']);
+            const withoutAttachment = await advancedCriteria('INBOX', [{ filter: 'SUBJECT', value: 'Feature' }, { filter: 'NO_ATTACHMENT' }], 1);
+            assert.deepEqual(withoutAttachment.subjects, ['Feature plain']);
+            report.attachments = { with: withAttachment.subjects, without: withoutAttachment.subjects };
+        });
+
+        await step('fixed and rolling date ranges preserve saved presets and one-click saved actions', async () => {
+            const day = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+            const fixed = await advancedCriteria('INBOX', [{ filter: 'SUBJECT', value: 'Feature' }, { filter: 'DATE_RANGE', value: `${day}..${day}` }], 1);
+            assert.deepEqual(fixed.subjects, ['Feature attachment']);
+            await openDialog();
+            const dateRow = page.locator('#adsearch-popup tr.adv-search-criteria').last();
+            await dateRow.locator('[name=date-preset]').selectOption('last30');
+            const rollingResponse = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            const rolling = await rollingResponse;
+            assert.equal(rolling.status(), 200);
+            assert.equal(new URLSearchParams(rolling.request().postData()).get('search[1][filter-val]'), 'last30');
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 2 && document.querySelectorAll('#messagelist tr.message').length === 2);
+            await openDialog();
+            await page.locator('#save_the_search').click();
+            await page.locator('.advanced-search-save input').fill('Feature rolling');
+            await page.locator('.saveTheSearch .ui-dialog-buttonpane button').first().click();
+            await page.waitForFunction(() => [...document.querySelectorAll('#select_saved_search option')].some(option => option.value === 'Feature rolling'));
+            await page.locator('.saved-search-favorite').click();
+            await page.waitForFunction(() => document.querySelector('.saved-search-favorite').getAttribute('aria-pressed') === 'true');
+            await page.locator('.saved-search-rename').click();
+            await page.locator('.renameTheSearch input').fill('Feature favorite');
+            await page.locator('.renameTheSearch .ui-dialog-buttonpane button').first().click();
+            await page.waitForFunction(() => document.querySelector('#select_saved_search').value === 'Feature favorite');
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+            await page.goto(base + '/?_task=mail&_mbox=INBOX', { waitUntil: 'networkidle' });
+            await openDialog();
+            await page.locator('#select_saved_search').selectOption('Feature favorite');
+            await page.waitForFunction(() => document.querySelectorAll('#adsearch-popup tr.adv-search-criteria')[1]?.querySelector('[name=date-preset]').value === 'last30');
+            assert.equal(await page.locator('#select_saved_search option').nth(1).textContent(), '★ Feature favorite');
+            const runResponse = page.waitForResponse(response => response.url().includes('_action=plugin.run_saved_search') && response.request().method() === 'POST');
+            await page.locator('.saved-search-run').click();
+            assert.equal((await runResponse).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 2 && document.querySelectorAll('#messagelist tr.message').length === 2);
+            await openDialog();
+            await page.locator('#adsearch-popup tr.adv-search-criteria').first().locator('[name=filter-val]').fill('Feature plain');
+            await page.locator('.saved-search-overwrite').click();
+            await page.locator('.saveTheSearch .ui-dialog-buttonpane button').first().click();
+            await page.waitForFunction(() => document.querySelector('.saveTheSearch') === null);
+            await page.locator('.saved-search-run').click();
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1 && document.querySelector('#messagelist tr.message td.subject')?.innerText.includes('Feature plain'));
+            report.rolling = { fixed: fixed.subjects, saved: 'Feature favorite', favorite: true, overwritten: (await rows()).map(row => row.subject) };
+            await openDialog();
+            await page.locator('#adsearch-popup input.delete_search').click();
+            await page.locator('.ui-dialog-buttonpane').getByRole('button', { name: 'Delete', exact: true }).click();
+            await page.waitForFunction(() => ![...document.querySelectorAll('#select_saved_search option')].some(option => option.value === 'Feature favorite'));
+        });
+
+        await step('multiple folders and Trash/Spam exclusions preserve folder scope', async () => {
+            const all = await advancedCriteria('all', [{ filter: 'SUBJECT', value: 'Scope probe' }], 5);
+            assert.deepEqual(all.subjects, ['Scope probe', 'Scope probe', 'Scope probe', 'Scope probe', 'Scope probe']);
+            await openDialog();
+            await page.locator('#adsearch-popup [name=exclude_trash]').evaluate(element => { element.checked = true; element.dispatchEvent(new Event('change', { bubbles: true })); });
+            await page.locator('#adsearch-popup [name=exclude_spam]').evaluate(element => { element.checked = true; element.dispatchEvent(new Event('change', { bubbles: true })); });
+            let response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            assert.equal((await response).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 2 && document.querySelectorAll('#messagelist tr.message').length === 2);
+            assert.deepEqual((await rows()).map(row => row.folder.toLowerCase()).sort(), ['archive', 'inbox']);
+            await openDialog();
+            await page.locator('#adsearch-popup [name=folder]').selectOption('INBOX');
+            await page.locator('#adsearch-popup [name=multiple_folders]').evaluate(element => { element.checked = true; element.dispatchEvent(new Event('change', { bubbles: true })); });
+            await page.locator('#adsearch-popup [name="folders[]"]').selectOption(['INBOX', 'Archive']);
+            response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            const selected = await response;
+            assert.equal(selected.status(), 200);
+            assert.deepEqual(new URLSearchParams(selected.request().postData()).getAll('folders[]'), ['INBOX', 'Archive']);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 2 && document.querySelectorAll('#messagelist tr.message').length === 2);
+            report.folders = { all: 5, excluded: 2, selected: ['INBOX', 'Archive'] };
+            await openDialog();
+            await page.locator('#adsearch-popup input[name=reset]').click();
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+        });
+
+        await step('nested criteria groups have a readable preview and preserve boolean grouping', async () => {
+            await openDialog();
+            await page.locator('#adsearch-popup [name=folder]').selectOption('INBOX');
+            const root = page.locator('#adsearch-popup tr.adv-search-criteria').first();
+            await root.locator('[name=filter]').selectOption('SUBJECT');
+            await root.locator('[name=filter-val]').fill('Feature');
+            await page.locator('#adsearch-popup [name=add_group]').click();
+            const group = page.locator('#adsearch-popup tr.adv-search-group').first();
+            await group.locator('[name=group-method]').first().selectOption('and');
+            const first = group.locator('tr.adv-search-criteria').first();
+            await first.locator('[name=filter]').selectOption('SUBJECT');
+            await first.locator('[name=filter-val]').fill('attachment');
+            await group.locator('[name=group_add]').first().click();
+            const second = group.locator('tr.adv-search-criteria').nth(1);
+            await second.locator('[name=filter]').selectOption('SUBJECT');
+            await second.locator('[name=filter-val]').fill('plain');
+            await second.locator('[name=method]').selectOption('or');
+            assert.match(await page.locator('#adsearch-popup .adv-search-preview').innerText(), /Feature.*And.*\(.*attachment.*Or.*plain/i);
+            const response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            assert.equal((await response).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 2 && document.querySelectorAll('#messagelist tr.message').length === 2);
+            assert.deepEqual((await rows()).map(row => row.subject).sort(), ['Feature attachment', 'Feature plain']);
+            report.groups = (await rows()).map(row => row.subject).sort();
+            await openDialog();
+            await page.locator('#adsearch-popup input[name=reset]').click();
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+        });
+
         await step('multifolder search, folder headers and native pagination', async () => {
             await search('all', 'auditmail', 10);
             const first = await rows();
@@ -497,7 +705,7 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.locator('#select_saved_search').selectOption(maliciousSaved);
             await page.waitForFunction(() => document.querySelector('#adsearch-popup input[name=filter-val]').value === 'auditmail');
             await page.locator('#adsearch-popup input.delete_search').click();
-            await page.locator('.ui-dialog button').filter({ hasText: 'Delete' }).click();
+            await page.locator('.ui-dialog-buttonpane').getByRole('button', { name: 'Delete', exact: true }).click();
             await page.waitForFunction(name => ![...document.querySelectorAll('#select_saved_search option')].some(option => option.value === name), maliciousSaved);
         });
 

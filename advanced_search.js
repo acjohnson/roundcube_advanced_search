@@ -27,6 +27,10 @@
         flag_criteria: [],
         email_criteria: [],
         size_criteria: [],
+        range_criteria: ['DATE_RANGE', 'SENT_DATE_RANGE'],
+        attachment_criteria: ['HAS_ATTACHMENT', 'NO_ATTACHMENT'],
+        date_presets: [],
+        saved_favorites: [],
         default_criterion: 'QUICK_SEARCH',
         quick_current_folder: 'INBOX',
         quick_headers: [],
@@ -42,6 +46,9 @@
     var dialog_loading = false;
     var autocomplete_initialized = false;
     var mark_refresh = false;
+    var refinement_request = null;
+    var saved_refinement = null;
+    var dialog_refine = false;
     var search_request = 'advanced_search_active';
 
     var is_search_request = function(value) {
@@ -56,11 +63,33 @@
         return value === true || value === 1 || value === '1' || value === 'true';
     };
 
+    var label = function(key, fallback) {
+        var value = rcmail.gettext(key, 'advanced_search');
+        return !value || value === key || value === '[' + key + ']' ? (fallback || key) : value;
+    };
+
     var append_saved_search_option = function($select, name) {
         var safe_name = name === null || name === undefined ? '' : String(name);
         if (safe_name && !$select.find('option').filter(function() { return $(this).val() === safe_name; }).length) {
             $('<option/>', { value: safe_name, text: safe_name }).appendTo($select);
         }
+    };
+
+    var update_saved_controls = function() {
+        var $select = $('[name=select_saved_search]');
+        var name = $select.val();
+        var favorite = $.inArray(name, $.stack.saved_favorites) >= 0;
+        $select.find('option').each(function() {
+            var option = $(this), value = option.val();
+            if (value) { option.text(($.inArray(value, $.stack.saved_favorites) >= 0 ? '★ ' : '') + value); }
+        });
+        var options = $select.find('option').filter(function() { return !!$(this).val(); }).get();
+        options.sort(function(a, b) { return Number($.inArray(b.value, $.stack.saved_favorites) >= 0) - Number($.inArray(a.value, $.stack.saved_favorites) >= 0); });
+        options.forEach(function(option) { $select.append(option); });
+        if (name) { $select.val(name); }
+        $('.saved-search-action').prop('disabled', !name);
+        var $favorite = $('.saved-search-favorite');
+        $favorite.attr('aria-pressed', favorite ? 'true' : 'false').text(label(favorite ? 'unfavorite_search' : 'favorite_search', favorite ? 'Remove favorite' : 'Favorite'));
     };
 
     var style_search_controls = function($context) {
@@ -103,14 +132,106 @@
         return $.stack.quick_header_labels[header] || { subject: 'Subject', from: 'From', to: 'To', cc: 'Cc', bcc: 'Bcc', replyto: 'Reply-To', followupto: 'Followup-To', body: 'Body', text: 'Entire message' }[header] || header;
     };
 
+    var selected_folders = function($form) {
+        var $multiple = $form.find('[name=multiple_folders]');
+        var $folders = $form.find('[name="folders[]"]');
+        if (!$multiple.prop('checked') || !$folders.length) { return []; }
+        return ($folders.val() || []).filter(function(folder) { return folder && folder !== 'all'; });
+    };
+
     var update_quick_fields = function($form) {
         var $fields = $form.find('.adv-search-native-fields');
         if (!$fields.length) { return; }
+        var folders = selected_folders($form);
         var folder = $form.find('[name=folder]').val();
-        var headers = quick_search_headers(folder).map(quick_header_label);
-        var label = rcmail.gettext('quick_search_fields', 'advanced_search');
-        if (label === 'quick_search_fields' || label === '[quick_search_fields]') { label = 'Quick search fields:'; }
-        $fields.text(label + ' ' + headers.join(', '));
+        var headers = folders.length > 1 ? folders.map(function(name) { return name + ': ' + quick_search_headers(name).map(quick_header_label).join(', '); }) : [quick_search_headers(folders[0] || folder).map(quick_header_label).join(', ')];
+        $fields.text(label('quick_search_fields', 'Quick search fields:') + ' ' + headers.join('; '));
+    };
+
+    var folder_payload = function($form) {
+        var folders = selected_folders($form);
+        var folder = folders.length ? folders[0] : $form.find('[name=folder]').val();
+        var headers = {};
+        if (folders.length > 1) {
+            folders.forEach(function(name) { headers[name] = quick_search_headers(name); });
+        }
+        return { folder: folder, folders: folders, sub_folders: $form.find('[name=subfolder]').prop('checked'),
+            exclude_trash: $form.find('[name=exclude_trash]').prop('checked'), exclude_spam: $form.find('[name=exclude_spam]').prop('checked'),
+            quick_headers: quick_search_headers(folder).join(','), folder_headers: Object.keys(headers).length ? JSON.stringify(headers) : '' };
+    };
+
+    var root_table = function($form) {
+        var $table = $form.find('table.adv-search-table').first();
+        return $table.length ? $table : $form.children('table').first();
+    };
+
+    var direct_rows = function($table) {
+        return $table.children('tbody').children('tr.adv-search-criteria, tr.adv-search-group');
+    };
+
+    var group_table = function($group) {
+        return $group.children('td.adv-search-group-content').find('table.adv-search-group-table').first();
+    };
+
+    var criterion_value = function($row) {
+        var $input = $row.find('[name=filter-val]').first();
+        var value = $input.val() || '';
+        var filter = $row.find('[name=filter]').first().val();
+        if ($.inArray(filter, $.stack.range_criteria) >= 0 && $.inArray(value, $.stack.date_presets) < 0) {
+            var end = $row.find('[name=date-to]').first().val() || '';
+            if (value.indexOf('..') >= 0) { var bounds = value.split('..'); value = bounds[0] || ''; end = end || bounds[1] || ''; }
+            if (value || end) { value = value + '..' + end; }
+        }
+        return value;
+    };
+
+    var row_data = function($row) {
+        if ($row.hasClass('adv-search-group')) {
+            var children = [];
+            direct_rows(group_table($row)).each(function() { children.push(row_data($(this))); });
+            return { type: 'group', method: $row.find('[name=group-method]').first().val() || 'and', not: $row.find('[name=group-not]').first().prop('checked'), excluded: $row.find('[name=group-exclude]').first().prop('checked'), children: children };
+        }
+        var item = { not: $row.find('[name=not]').first().prop('checked'), excluded: $row.find('[name=filter-exclude]').first().prop('checked'),
+            filter: $row.find('[name=filter]').first().val(), 'filter-val': criterion_value($row) };
+        var $method = $row.find('[name=method]').first();
+        if ($method.length) { item.method = $method.val(); }
+        return item;
+    };
+
+    var has_part = function(part) {
+        if (is_true(part.excluded)) { return false; }
+        if (part.type === 'group') { return (part.children || []).some(has_part); }
+        return $.inArray(part.filter, $.stack.flag_criteria) >= 0 || String(part['filter-val'] || '').trim() !== '';
+    };
+
+    var preview_parts = function(parts) {
+        var pieces = [];
+        parts.forEach(function(part, index) {
+            if (is_true(part.excluded)) { return; }
+            var text = '';
+            if (part.type === 'group') {
+                text = preview_parts(part.children || []);
+                if (!text) { return; }
+                text = '(' + (is_true(part.not) ? label('not', 'Not') + ' ' : '') + text + ')';
+            } else {
+                if (!has_part(part)) { return; }
+                var value = String(part['filter-val'] || '');
+                var filter = part.filter;
+                var $option = $('#adsearch-popup select[name=filter] option').filter(function() { return $(this).val() === filter; }).first();
+                var name = $option.length ? $option.text() : filter;
+                if ($.inArray(value, $.stack.date_presets) >= 0) { value = label(value, value); }
+                if (value.indexOf('..') >= 0) { value = value.replace('..', ' – '); }
+                text = (is_true(part.not) ? label('not', 'Not') + ' ' : '') + name + (value && $.inArray(filter, $.stack.flag_criteria) < 0 ? ': ' + value : '');
+            }
+            if (pieces.length) { pieces.push(part.method === 'or' ? label('or', 'Or') : label('and', 'And')); }
+            pieces.push(text);
+        });
+        return pieces.join(' ');
+    };
+
+    var update_preview = function() {
+        var $preview = $('#adsearch-popup .adv-search-preview span');
+        if ($preview.length) { $preview.text(preview_parts(get_search_data()) || label('preview_empty', 'No active criteria.')); }
     };
 
     var set_default_filter = function($row, preferred) {
@@ -121,7 +242,86 @@
         }
     };
 
+    var sync_date = function($row, preserve) {
+        var $input = $row.find('[name=filter-val]').first();
+        var $options = $row.find('.adv-search-date-options').first();
+        var $preset = $row.find('[name=date-preset]').first();
+        var $end = $row.find('[name=date-to]').first();
+        if (!$options.length) { return; }
+        var filter = $row.find('[name=filter]').first().val();
+        var date = $.inArray(filter, $.stack.date_criteria) >= 0;
+        var range = $.inArray(filter, $.stack.range_criteria) >= 0;
+        $options.toggle(date);
+        $end.toggle(range && $preset.val() === '');
+        $preset.find('option[value=older1year]').prop('disabled', !range);
+        if (!date) { $preset.val(''); $end.val(''); return; }
+        var value = $input.val() || '';
+        if ($.inArray(value, $.stack.date_presets) >= 0) {
+            $preset.val(value);
+            $input.hide();
+            $end.hide();
+        } else {
+            $preset.val('');
+            $input.show();
+            if (range && value.indexOf('..') >= 0) {
+                var bounds = value.split('..');
+                $input.val(bounds[0] || '');
+                $end.val(bounds[1] || '');
+            } else if (!preserve) { $end.val(''); }
+            $end.toggle(range);
+        }
+    };
+
+    var set_row_value = function($row, value) {
+        $row.find('[name=filter-val]').first().val(value || '');
+        if ($.inArray($row.find('[name=filter]').first().val(), $.stack.range_criteria) >= 0 && value && value.indexOf('..') < 0 && $.inArray(value, $.stack.date_presets) < 0) {
+            $row.find('[name=date-to]').first().val(value);
+        }
+        sync_date($row, true);
+    };
+
+    var update_folder_controls = function($form) {
+        var $primary = $form.find('[name=folder]');
+        var $multiple = $form.find('[name=multiple_folders]');
+        var multi = $multiple.prop('checked');
+        var $folders = $form.find('[name="folders[]"]');
+        if (!$folders.length && $primary.length) {
+            $folders = $('<select name="folders[]" id="advanced-search-folders" multiple size="5"></select>');
+            $primary.find('option').each(function() { if (this.value !== 'all') { $folders.append($(this).clone()); } });
+            $folders.find('option').prop('selected', false);
+            $primary.after($folders);
+        }
+        $form.find('.adv-search-folder-list').toggle(multi);
+        $folders.toggle(multi);
+        if (multi && $folders.val() && $folders.val().length) { $primary.val($folders.val()[0]); }
+        var refining = !!refinement_request || !!saved_refinement;
+        $primary.prop('disabled', multi || refining);
+        $multiple.prop('disabled', refining || $primary.val() === 'all');
+        if ($primary.val() === 'all' && !refining) { $multiple.prop('checked', false); $folders.hide(); $form.find('.adv-search-folder-list').hide(); }
+        $form.find('.sub-folders').toggle($primary.val() !== 'all' && !refining);
+        $form.find('.adv-search-exclude-trash, .adv-search-exclude-spam').toggle(!refining);
+        $form.find('[name=subfolder], [name=exclude_trash], [name=exclude_spam]').prop('disabled', refining);
+        $folders.prop('disabled', refining);
+        update_quick_fields($form);
+    };
+
+    var active_results = function() { return !!rcmail.env.search_request && (rcmail.env.messagecount === undefined || Number(rcmail.env.messagecount) > 0) && !rcmail.env.advanced_search_incomplete; };
+
+    var update_refinement_controls = function() {
+        var $form = $('#adsearch-popup form');
+        var available = active_results();
+        var refining = !!refinement_request || !!saved_refinement;
+        $('.advanced-search-within').toggle(available);
+        $form.find('[name=search_within]').toggle(available && !refining);
+        $form.find('[name=new_search]').toggle(refining);
+        $form.find('.adv-search-refinement').toggle(refining);
+        $form.find('.adv-search-where').text(refining ? label('where', 'Where') + ': ' + label('refinement_scope', 'Current results') : label('where', 'Where'));
+        $form.toggleClass('adv-search-refining', refining);
+        if ($form.length) { update_folder_controls($form); }
+    };
+
     var reset_form = function() {
+        saved_refinement = null;
         if ($.stack.html && $('#adsearch-popup').length) {
             $('#adsearch-popup').replaceWith($.stack.html);
         }
@@ -129,7 +329,9 @@
         style_search_controls($form);
         set_default_filter($form.find('tr.adv-search-criteria').first());
         $form.find('select[name=filter], select[name=folder]').trigger('change');
-        update_quick_fields($form);
+        update_folder_controls($form);
+        update_preview();
+        update_refinement_controls();
         resize_search_dialog();
         return $form;
     };
@@ -235,18 +437,27 @@
         $.stack.flag_criteria = r.flag_criteria || [];
         $.stack.email_criteria = r.email_criteria || [];
         $.stack.size_criteria = r.size_criteria || ['LARGER', 'SMALLER'];
+        $.stack.range_criteria = r.range_criteria || ['DATE_RANGE', 'SENT_DATE_RANGE'];
+        $.stack.attachment_criteria = r.attachment_criteria || ['HAS_ATTACHMENT', 'NO_ATTACHMENT'];
+        $.stack.date_presets = r.date_presets || ['today', 'last7', 'last30', 'last90', 'thismonth', 'lastmonth', 'thisyear', 'lastyear', 'older1year'];
+        $.stack.saved_favorites = r.saved_favorites || [];
         $.stack.default_criterion = r.default_criterion || 'QUICK_SEARCH';
         $.stack.quick_current_folder = r.quick_current_folder || rcmail.env.mailbox || 'INBOX';
         $.stack.quick_headers = r.quick_headers || [];
         $.stack.quick_mods = r.quick_mods || null;
         $.stack.quick_header_labels = r.quick_header_labels || {};
         $.stack.row = r.row;
+        $.stack.group = r.group;
         $.stack.html = r.html;
 
         var saved_searches_label = rcmail.gettext('saved_searches', 'advanced_search');
         var saved_searches = '<div class="saved_searches"><label for="select_saved_search">'
             + escape_html(saved_searches_label)
-            + ': <select name="select_saved_search" id="select_saved_search"><option value=""></option></select></label></div>';
+            + ': <select name="select_saved_search" id="select_saved_search"><option value=""></option></select></label>'
+            + '<button type="button" class="button saved-search-action saved-search-run" disabled>' + escape_html(label('run_search', 'Run')) + '</button>'
+            + '<button type="button" class="button saved-search-action saved-search-favorite" aria-pressed="false" disabled>' + escape_html(label('favorite_search', 'Favorite')) + '</button>'
+            + '<button type="button" class="button saved-search-action saved-search-rename" disabled>' + escape_html(label('rename_search', 'Rename')) + '</button>'
+            + '<button type="button" class="button saved-search-action saved-search-overwrite" disabled>' + escape_html(label('overwrite_search', 'Overwrite')) + '</button></div>';
         $.stack.saved_searches = saved_searches;
         var $html = $('<div>' + saved_searches + r.html + '</div>');
         var saved_searches_select = $('[name=select_saved_search]', $html);
@@ -261,11 +472,15 @@
             dialogClass: 'advanced_search_dialog'
         }));
         reset_form();
+        update_saved_controls();
+        if (dialog_refine) { dialog_refine = false; begin_refinement(); }
 
         saved_searches_select.on('change', function() {
             var search_name = $(this).val();
             $('#adsearch-popup input.delete_search').hide();
+            update_saved_controls();
             if (search_name === '') {
+                refinement_request = null;
                 reset_form();
             } else {
                 rcmail.http_request('plugin.get_saved_search', { search_name: search_name });
@@ -273,30 +488,67 @@
         });
     });
 
-    rcmail.addEventListener('plugin.load_saved_search', function(search) {
-        if (!search || !Array.isArray(search.search)) {
-            return;
-        }
+    var populate_rows = function($table, parts, first) {
+        parts.forEach(function(part, index) {
+            var $row;
+            if (part.type === 'group') {
+                $row = $($.stack.group);
+                if (!$row.length) { return; }
+                $table.children('tbody').append($row);
+                $row.find('[name=group-method]').first().val(part.method || 'and');
+                $row.find('[name=group-not]').first().prop('checked', is_true(part.not));
+                $row.find('[name=group-exclude]').first().prop('checked', is_true(part.excluded));
+                var $children = group_table($row);
+                $children.children('tbody').empty();
+                if (part.children && part.children.length) { populate_rows($children, part.children, null); }
+                direct_rows($children).first().find('[name=method]').first().hide();
+                style_search_controls($row);
+            } else {
+                $row = index === 0 && first ? first : $($.stack.row);
+                if (!first || index > 0) { $table.children('tbody').append($row); }
+                style_search_controls($row);
+                $row.find('[name=method]').first().val(part.method || 'and');
+                $row.find('[name=filter]').first().val(part.filter).trigger('change');
+                $row.find('[name=not]').first().prop('checked', is_true(part.not));
+                $row.find('[name=filter-exclude]').first().prop('checked', is_true(part.excluded));
+                set_row_value($row, part['filter-val']);
+            }
+        });
+    };
 
-        var $form = reset_form(),
-            $last = $form.find('tr.adv-search-actions'),
-            saved_search = search.search;
+    rcmail.addEventListener('plugin.load_saved_search', function(search) {
+        if (!search || !Array.isArray(search.search)) { return; }
+        refinement_request = null;
+        var $form = reset_form();
+        var $table = root_table($form);
+        var $first = $table.children('tbody').children('tr.adv-search-criteria').first();
+        var $actions = $table.children('tbody').children('tr.adv-search-actions');
+        $first.detach();
+        if (search.search.length && search.search[0].type === 'group') { $first = null; }
         $form.find('[name=folder]').val(search.folder).trigger('change');
         $form.find('[name=subfolder]').prop('checked', is_true(search.sub_folders));
-
-        for (var i = 0; i < saved_search.length; i++) {
-            var row = i === 0 ? $form.find('tr.adv-search-criteria').first() : $($.stack.row);
-            if (i > 0) {
-                $last.before(row);
-                style_search_controls(row);
-            }
-            row.find('[name=method]').val(saved_search[i].method || 'and');
-            row.find('[name=filter]').val(saved_search[i].filter).trigger('change');
-            row.find('[name=not]').prop('checked', is_true(saved_search[i].not));
-            row.find('[name=filter-exclude]').prop('checked', is_true(saved_search[i].excluded));
-            row.find('[name=filter-val]').val(saved_search[i]['filter-val'] || '');
-        }
+        $form.find('[name=exclude_trash]').prop('checked', is_true(search.exclude_trash));
+        $form.find('[name=exclude_spam]').prop('checked', is_true(search.exclude_spam));
+        var folders = Array.isArray(search.folders) ? search.folders : [];
+        $form.find('[name=multiple_folders]').prop('checked', folders.length > 1);
+        if (folders.length) { $form.find('[name="folders[]"]').val(folders); }
+        update_folder_controls($form);
+        if ($first) { $actions.before($first); }
+        populate_rows($table, search.search, $first);
+        $actions.appendTo($table.children('tbody'));
         $form.find('input.delete_search').show();
+        if (search.search_name) { $('[name=select_saved_search]').val(search.search_name); }
+        if (typeof search.favorite === 'boolean') {
+            if (search.favorite && $.inArray(search.search_name, $.stack.saved_favorites) < 0) { $.stack.saved_favorites.push(search.search_name); }
+            if (!search.favorite) { $.stack.saved_favorites = $.stack.saved_favorites.filter(function(name) { return name !== search.search_name; }); }
+        }
+        if (search.base_query) {
+            saved_refinement = search.search_name || null;
+            $form.find('.adv-search-refinement').text(label('refinement_saved', 'Includes the previous search.'));
+        }
+        update_refinement_controls();
+        update_saved_controls();
+        update_preview();
         resize_search_dialog();
     });
     var folder_info = function(folder) {
@@ -449,25 +701,12 @@
     /**
      * Builds the search to send to the server
      */
-    var get_search_data = function()
-    {
-        var $form = $('#adsearch-popup form'),
-            data = [];
-        $form.find('tr.adv-search-criteria').each(function() {
-            var $row = $(this);
-            var item = {
-                not: $row.find('[name=not]').prop('checked'),
-                excluded: $row.find('[name=filter-exclude]').prop('checked'),
-                filter: $row.find('[name=filter]').val(),
-                'filter-val': $row.find('[name=filter-val]').val()
-            };
-            if ($row.find('[name=method]').length) {
-                item.method = $row.find('[name=method]').val();
-            }
-            data.push(item);
-        });
+    var get_search_data = function() {
+        var data = [];
+        var $table = root_table($('#adsearch-popup form'));
+        direct_rows($table).each(function() { data.push(row_data($(this))); });
         return data;
-    }
+    };
 
     /**
      * The onclick event handler for the search button. This generates the search query and sends them
@@ -481,25 +720,19 @@
             return;
         }
         var data = get_search_data();
-        var has_criteria = data.some(function(part) {
-            return !is_true(part.excluded) && ($.inArray(part.filter, $.stack.flag_criteria) >= 0 || String(part['filter-val'] || '').trim() !== '');
-        });
+        var has_criteria = data.some(has_part);
         if (!has_criteria) {
             rcmail.display_message(rcmail.gettext('emptysearch', 'advanced_search'), 'error');
             return;
         }
 
         var $form = $(this);
-        var folder = $form.find('[name=folder]').val();
+        var payload = $.extend({ search: data, current_folder: rcmail.env.mailbox }, folder_payload($form));
+        if (refinement_request) { payload.within_results = true; payload._search = refinement_request; }
+        else if (saved_refinement) { payload.saved_name = saved_refinement; }
         search_in_progress = true;
         search_loading = rcmail.set_busy(true, 'loading');
-        track_search_request(rcmail.http_post('plugin.trigger_search', {
-            search: data,
-            current_folder: rcmail.env.mailbox,
-            folder: folder,
-            sub_folders: $form.find('[name=subfolder]').prop('checked'),
-            quick_headers: quick_search_headers(folder).join(',')
-        }, search_loading));
+        track_search_request(rcmail.http_post('plugin.trigger_search', payload, search_loading));
     });
 
     /**
@@ -510,9 +743,11 @@
      */
     $(document).on('reset', '#adsearch-popup form', function(e) {
         e.preventDefault();
+        refinement_request = null;
         reset_form();
         $('[name=select_saved_search]').val('');
         $('#adsearch-popup input.delete_search').hide();
+        update_saved_controls();
     });
 
     /**
@@ -529,6 +764,7 @@
         style_search_controls($row);
         set_default_filter($row, inherit);
         $row.find('[name=filter]').trigger('change');
+        update_preview();
         resize_search_dialog();
         $row.find('[name=filter-val]').focus();
     });
@@ -542,6 +778,53 @@
     $(document).on('click', '#adsearch-popup button[name=delete]', function(e) {
         e.preventDefault();
         $(this).closest('tr').remove();
+        update_preview();
+        resize_search_dialog();
+    });
+
+    var add_group = function($table) {
+        if (!$.stack.group || $table.parents('tr.adv-search-group').length >= 5) { return; }
+        var $group = $($.stack.group);
+        $table.children('tbody').append($group);
+        style_search_controls($group);
+        $group.find('[name=filter]').trigger('change');
+        $group.find('[name=method]').first().hide();
+        update_preview();
+        resize_search_dialog();
+        $group.find('[name=filter-val]').first().focus();
+    };
+
+    $(document).on('click', '#adsearch-popup [name=add_group]', function(e) {
+        e.preventDefault();
+        var $table = root_table($('#adsearch-popup form'));
+        var $actions = $table.children('tbody').children('tr.adv-search-actions');
+        add_group($table);
+        $actions.appendTo($table.children('tbody'));
+    });
+
+    $(document).on('click', '#adsearch-popup [name=group_add_group]', function(e) {
+        e.preventDefault();
+        add_group(group_table($(this).closest('tr.adv-search-group')));
+    });
+
+    $(document).on('click', '#adsearch-popup [name=group_add]', function(e) {
+        e.preventDefault();
+        var $group = $(this).closest('tr.adv-search-group');
+        var $row = $($.stack.row);
+        if (!direct_rows(group_table($group)).length) { $row.find('[name=method]').hide(); }
+        group_table($group).children('tbody').append($row);
+        style_search_controls($row);
+        set_default_filter($row);
+        $row.find('[name=filter]').trigger('change');
+        update_preview();
+        resize_search_dialog();
+        $row.find('[name=filter-val]').focus();
+    });
+
+    $(document).on('click', '#adsearch-popup [name=group_delete]', function(e) {
+        e.preventDefault();
+        $(this).closest('tr.adv-search-group').remove();
+        update_preview();
         resize_search_dialog();
     });
 
@@ -555,6 +838,19 @@
      *
      * @param {object} e The event element
      */
+    var date_selected = function() { update_preview(); };
+
+    var hide_typed_date = function() {
+        var $input = $(this);
+        if (!$input.hasClass('hasDatepicker') || !$.datepicker || !$.datepicker.parseDate) { return; }
+        var value = $input.val();
+        if (!value) { return; }
+        try {
+            $.datepicker.parseDate($input.datepicker('option', 'dateFormat'), value, null);
+            $input.datepicker('hide');
+        } catch (e) { /* Keep the calendar available while the date is incomplete. */ }
+    };
+
     var autocomplete_props = function() {
         return rcmail.env.autocomplete_threads > 0 ? {
             threads: rcmail.env.autocomplete_threads,
@@ -586,6 +882,8 @@
             : $.inArray(value, $.stack.size_criteria) >= 0 ? 'size' : 'text';
 
         if (old_type === type) {
+            sync_date($(this).closest('tr'), true);
+            update_preview();
             return;
         }
         if (old_type === 'date' && $input.hasClass('hasDatepicker')) {
@@ -599,14 +897,14 @@
             }
         }
         $input.data('avs_type', type).prop('disabled', type === 'flag').show().removeAttr('placeholder');
-        if (old_type === 'flag' && type !== 'flag') {
-            $input.val('');
-        }
+        if (old_type === 'flag' && type !== 'flag') { $input.val(''); }
         if (type === 'date') {
-            $input.val('').attr('placeholder', rcmail.env.date_format_localized || rcmail.env.date_format || '');
-            if ($.fn.datepicker) {
-                $input.datepicker({ dateFormat: rcmail.env.date_format || 'yy-mm-dd' });
-            }
+            if (old_type && old_type !== 'date') { $input.val(''); }
+            $input.attr('placeholder', rcmail.env.date_format_localized || rcmail.env.date_format || '');
+            if ($.fn.datepicker) { $input.datepicker({ dateFormat: rcmail.env.date_format || 'yy-mm-dd', onSelect: date_selected }); }
+            var $end = $(this).closest('tr').find('[name=date-to]').first();
+            $end.attr('placeholder', label('date_to', 'End date'));
+            if ($.fn.datepicker && !$end.hasClass('hasDatepicker')) { $end.datepicker({ dateFormat: rcmail.env.date_format || 'yy-mm-dd', onSelect: date_selected }); }
         } else if (type === 'email') {
             enable_email_input($input);
         } else if (type === 'flag') {
@@ -614,7 +912,22 @@
         } else if (type === 'size') {
             $input.attr('placeholder', rcmail.gettext('size_hint', 'advanced_search'));
         }
+        sync_date($(this).closest('tr'), false);
+        update_preview();
     });
+
+    $(document).on('change', '#adsearch-popup [name=date-preset]', function() {
+        var $row = $(this).closest('tr');
+        var value = $(this).val();
+        var $input = $row.find('[name=filter-val]').first();
+        if (value) { $input.val(value); }
+        else if ($.inArray($input.val(), $.stack.date_presets) >= 0) { $input.val(''); $row.find('[name=date-to]').first().val(''); }
+        sync_date($row, true);
+        update_preview();
+    });
+
+    $(document).on('input', '#adsearch-popup [name=filter-val], #adsearch-popup [name=date-to]', hide_typed_date);
+    $(document).on('input change', '#adsearch-popup [name=filter-val], #adsearch-popup [name=date-to], #adsearch-popup [name=not], #adsearch-popup [name=filter-exclude], #adsearch-popup [name=method], #adsearch-popup [name=group-method], #adsearch-popup [name=group-not], #adsearch-popup [name=group-exclude]', update_preview);
 
     rcmail.addEventListener('autocomplete_insert', function(e) {
         if (!e.field || !$(e.field).closest('#adsearch-popup').length || $(e.field).data('avs_type') !== 'email') {
@@ -631,11 +944,49 @@
      *
      * @param {object} e The event element
      */
-    $(document).on('change', '#adsearch-popup select[name=folder]', function() {
+    $(document).on('change', '#adsearch-popup select[name=folder], #adsearch-popup [name=multiple_folders], #adsearch-popup [name="folders[]"]', function() {
         var $form = $(this).closest('form');
-        $form.find('.sub-folders').toggle($(this).val() !== 'all');
-        update_quick_fields($form);
+        if ($(this).attr('name') === 'multiple_folders' && $(this).prop('checked')) {
+            var $folders = $form.find('[name="folders[]"]');
+            if (!$folders.val() || !$folders.val().length) { $folders.val([$form.find('[name=folder]').val()]); }
+        }
+        update_folder_controls($form);
     });
+
+    var begin_refinement = function() {
+        if (!active_results()) { return; }
+        var $form = reset_form();
+        $('[name=select_saved_search]').val('');
+        update_saved_controls();
+        refinement_request = rcmail.env.search_request;
+        $form.find('[name=folder]').val(rcmail.env.mailbox || 'INBOX');
+        $form.find('[name=multiple_folders]').prop('checked', false);
+        update_refinement_controls();
+        $form.find('[name=filter-val]').first().focus();
+    };
+
+    var open_search_dialog = function(refine) {
+        if ($('#adsearch-popup').length) {
+            var $dialog = $('#adsearch-popup').closest('div.ui-dialog-content');
+            if ($dialog.length && $dialog.dialog('instance')) {
+                $dialog.dialog('open');
+                if (refine) { begin_refinement(); }
+                update_refinement_controls();
+                resize_search_dialog();
+            }
+        } else if (!dialog_loading) {
+            dialog_loading = true;
+            dialog_refine = !!refine;
+            var request = rcmail.http_request('plugin.display_advanced_search');
+            if (request && typeof request.fail === 'function') { request.fail(function() { dialog_loading = false; dialog_refine = false; }); }
+        }
+    };
+
+    $(document).on('click', '#adsearch-popup [name=search_within]', function(e) { e.preventDefault(); begin_refinement(); });
+    $(document).on('click', '#adsearch-popup [name=new_search]', function(e) {
+        e.preventDefault(); refinement_request = null; reset_form(); $('[name=select_saved_search]').val(''); update_saved_controls();
+    });
+    $(document).on('click', '.advanced-search-within', function(e) { e.preventDefault(); open_search_dialog(true); });
 
     /**
      * The onclick event handler for the menu entry of the advanced search. This makes the initial call
@@ -645,20 +996,7 @@
      */
     $(document).on('click', 'a.icon.advanced_search, a.button.advanced_search', function(e) {
         e.preventDefault();
-        if ($('#adsearch-popup').length) {
-            var $dialog = $('#adsearch-popup').closest('div.ui-dialog-content');
-            if ($dialog.length && $dialog.dialog('instance')) {
-                update_quick_fields($('#adsearch-popup form'));
-                resize_search_dialog();
-                $dialog.dialog('open');
-            }
-        } else if (!dialog_loading) {
-            dialog_loading = true;
-            var request = rcmail.http_request('plugin.display_advanced_search');
-            if (request && typeof request.fail === 'function') {
-                request.fail(function() { dialog_loading = false; });
-            }
-        }
+        open_search_dialog(false);
     });
 
     /**
@@ -710,28 +1048,96 @@
         var $select = $('[name=select_saved_search]');
         $select.find('option').filter(function() { return $(this).val() === name; }).remove();
         $select.val('').trigger('change');
+        $.stack.saved_favorites = $.stack.saved_favorites.filter(function(item) { return item !== name; });
+        update_saved_controls();
         $('#adsearch-popup input.delete_search').hide();
         $('.advanced-search-delete.ui-dialog-content').dialog('close');
     });
 
-    $(document).on('click', '#save_the_search', function(e) {
+    $(document).on('click', '.saved-search-run', function(e) {
+        e.preventDefault();
+        var name = $('[name=select_saved_search]').val();
+        if (!name || search_in_progress) { return; }
+        search_in_progress = true;
+        search_loading = rcmail.set_busy(true, 'loading');
+        track_search_request(rcmail.http_post('plugin.run_saved_search', { search_name: name, folder_headers: folder_payload($('#adsearch-popup form')).folder_headers }, search_loading));
+    });
+
+    $(document).on('click', '.saved-search-favorite', function(e) {
+        e.preventDefault();
+        var name = $('[name=select_saved_search]').val();
+        if (!name) { return; }
+        var favorite = $.inArray(name, $.stack.saved_favorites) < 0;
+        var lock = rcmail.set_busy(true, 'loading');
+        rcmail.http_post('plugin.favorite_search', { search_name: name, favorite: favorite }, lock);
+    });
+
+    rcmail.addEventListener('plugin.saved_search_favorite', function(data) {
+        if (!data) { return; }
+        var name = data.name, favorite = is_true(data.favorite);
+        if (favorite && $.inArray(name, $.stack.saved_favorites) < 0) { $.stack.saved_favorites.push(name); }
+        if (!favorite) { $.stack.saved_favorites = $.stack.saved_favorites.filter(function(item) { return item !== name; }); }
+        update_saved_controls();
+    });
+
+    $(document).on('click', '.saved-search-rename', function(e) {
+        e.preventDefault();
+        var name = $('[name=select_saved_search]').val();
+        if (!name) { return; }
+        var $dialog = $('<div class="advanced-search-save"></div>');
+        var $label = $('<label></label>').text(label('name', 'Name'));
+        var $input = $('<input type="text" maxlength="128" required>').val(name).appendTo($label);
+        $dialog.append($label).dialog({ title: label('rename_search', 'Rename'), dialogClass: 'renameTheSearch', width: Math.min(420, $(window).width() - 24), resizable: false, modal: true, buttons: [
+            { text: label('rename_search', 'Rename'), click: function() {
+                var new_name = $input.val().trim();
+                if (!new_name) { rcmail.display_message(label('searchnameempty', 'Enter a name for this search.'), 'error'); $input.focus(); return; }
+                var lock = rcmail.set_busy(true, 'loading');
+                rcmail.http_post('plugin.rename_search', { search_name: name, new_name: new_name }, lock);
+            } },
+            { text: label('cancel', 'Cancel'), click: function() { $(this).dialog('close'); } }
+        ], close: function() { $(this).remove(); } });
+        $input.focus();
+    });
+
+    rcmail.addEventListener('plugin.saved_search_renamed', function(data) {
+        if (!data) { return; }
+        var old_name = data.old, new_name = data.new;
+        var $select = $('[name=select_saved_search]');
+        $select.find('option').filter(function() { return $(this).val() === old_name; }).remove();
+        append_saved_search_option($select, new_name);
+        if (saved_refinement === old_name) { saved_refinement = new_name; }
+        if ($.inArray(old_name, $.stack.saved_favorites) >= 0) {
+            $.stack.saved_favorites = $.stack.saved_favorites.filter(function(name) { return name !== old_name; });
+            $.stack.saved_favorites.push(new_name);
+        }
+        $select.val(new_name);
+        update_saved_controls();
+        $('.renameTheSearch .ui-dialog-content').dialog('close');
+    });
+
+    $(document).on('click', '.saved-search-overwrite', function(e) {
+        e.preventDefault();
+        $('#save_the_search').trigger('click', [true]);
+    });
+
+    $(document).on('click', '#save_the_search', function(e, overwrite) {
         e.stopPropagation();
         e.preventDefault();
         var $form = $('#adsearch-popup form');
         var $dialog = $('<div class="advanced-search-save"></div>');
         var $label = $('<label></label>').text(rcmail.gettext('name', 'advanced_search'));
         var $input = $('<input type="text" name="search_name" maxlength="128" required>').appendTo($label);
-        $input.val($('[name=select_saved_search]').val());
+        $input.val(overwrite ? $('[name=select_saved_search]').val() : '');
         $dialog.append($label);
         $dialog.dialog({
-            title: rcmail.gettext('save_the_search', 'advanced_search'),
+            title: label(overwrite ? 'overwrite_search' : 'save_the_search', overwrite ? 'Overwrite' : 'Save this search'),
             dialogClass: 'saveTheSearch',
             width: Math.min(420, $(window).width() - 24),
             resizable: false,
             modal: true,
             buttons: [
                 {
-                    text: rcmail.gettext('save', 'advanced_search'),
+                    text: label(overwrite ? 'overwrite_search' : 'save', overwrite ? 'Overwrite' : 'Save'),
                     click: function() {
                         var search_name = $input.val().trim();
                         if (!search_name) {
@@ -741,12 +1147,10 @@
                         }
                         var $button = $dialog.dialog('widget').find('button').first().prop('disabled', true);
                         var lock = rcmail.set_busy(true, 'loading');
-                        var request = rcmail.http_post('plugin.save_search', {
-                            search: get_search_data(),
-                            search_name: search_name,
-                            folder: $form.find('[name=folder]').val(),
-                            sub_folders: $form.find('[name=subfolder]').prop('checked')
-                        }, lock);
+                        var payload = $.extend({ search: get_search_data(), search_name: search_name, overwrite: !!overwrite }, folder_payload($form));
+                        if (refinement_request) { payload.within_results = true; payload._search = refinement_request; }
+                        else if (saved_refinement) { payload.saved_name = saved_refinement; }
+                        var request = rcmail.http_post('plugin.save_search', payload, lock);
                         if (request && typeof request.always === 'function') {
                             request.always(function() { $button.prop('disabled', false); });
                         } else {
@@ -771,9 +1175,11 @@
 
     rcmail.addEventListener('plugin.saved_search_saved', function(name) {
         var $select = $('[name=select_saved_search]');
+        if (saved_refinement) { saved_refinement = name; }
         append_saved_search_option($select, name);
         $select.val(name);
         $('#adsearch-popup input.delete_search').show();
+        update_saved_controls();
         $('.saveTheSearch .ui-dialog-content').dialog('close');
     });
 
@@ -783,6 +1189,8 @@
         if (success === false) {
             return;
         }
+        if (refinement_request || (rcmail.env.advanced_search_refined && !saved_refinement)) { refinement_request = rcmail.env.search_request; }
+        update_refinement_controls();
         close_search_dialog();
         var list = rcmail.message_list;
         var multifolder = typeof rcmail.is_multifolder_listing === 'function' && rcmail.is_multifolder_listing();
@@ -829,6 +1237,9 @@
         }
     });
     rcmail.addEventListener('requestsearch', cancel_search);
+    rcmail.addEventListener('responseaftersearch', update_refinement_controls);
+    rcmail.addEventListener('responseafterlist', update_refinement_controls);
+    rcmail.addEventListener('listupdate', update_refinement_controls);
 
     // Native Roundcube handlers already support folder-qualified UIDs for selection,
     // mark, move, delete, reply, drafts and forwarding (including mixed folders).
@@ -847,5 +1258,6 @@
         rcmail.register_command('plugin.advanced_search', true, true);
         rcmail.enable_command('plugin.advanced_search', true);
         protect_folder_headers(rcmail.message_list);
+        update_refinement_controls();
     });
 })(jQuery);

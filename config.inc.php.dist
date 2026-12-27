@@ -8,10 +8,10 @@ $rcmail_config['advanced_search_plugin'] = array(
     'email_criteria' => array('HEADER FROM', 'HEADER TO', 'CC', 'BCC'),
 
     // Every criteria which takes a date as argument
-    'date_criteria' => array('BEFORE', 'ON', 'SINCE', 'SENTBEFORE', 'SENTON', 'SENTSINCE'),
+    'date_criteria' => array('BEFORE', 'ON', 'SINCE', 'SENTBEFORE', 'SENTON', 'SENTSINCE', 'DATE_RANGE', 'SENT_DATE_RANGE'),
 
     // Every criteria which doesn't take an argument
-    'flag_criteria' => array('ANSWERED', 'DELETED', 'DRAFT', 'FLAGGED', 'SEEN'),
+    'flag_criteria' => array('ANSWERED', 'DELETED', 'DRAFT', 'FLAGGED', 'SEEN', 'HAS_ATTACHMENT', 'NO_ATTACHMENT'),
 
     // Size criteria accept bytes or units such as KB, MB and GB
     'size_criteria' => array('LARGER', 'SMALLER'),
@@ -48,6 +48,10 @@ $rcmail_config['advanced_search_plugin'] = array(
         'SMALLER' => 'Smaller Than',
         'SUBJECT' => 'Subject Contains',
         'SUBJECT_OR_FROM' => 'Subject or From',
-        'QUICK_SEARCH' => 'Quick search fields'
+        'QUICK_SEARCH' => 'Quick search fields',
+        'HAS_ATTACHMENT' => 'Has attachment',
+        'NO_ATTACHMENT' => 'No attachment',
+        'DATE_RANGE' => 'Date range (received)',
+        'SENT_DATE_RANGE' => 'Date range (sent)'
     )
 );
