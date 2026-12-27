@@ -14,6 +14,7 @@ All notable changes to `advanced_search` should be documented in this file.
 - Show the installed Git commit's short hash beside the plugin version on Roundcube's About screen for Git, archive and Composer deployments.
 - Clarify that Roundcube quick search also checks From by default and add live regressions for sender/subject matches versus subject-only searches.
 - Match native quick-search word/phrase behavior in Subject Contains (unquoted words are ANDed; quoted phrases stay together) and expose an explicit Subject or From criterion for Inbox's native default headers.
+- Add a default Quick search fields criterion that follows Roundcube's folder-specific native search options and displays the effective fields; explicit Subject Contains remains subject-only.
 - Preserve Elastic's light and dark search-field colors when Chrome autofills a criterion without disabling browser suggestions.
 
 ## [2.1.7] - 2026-04-11

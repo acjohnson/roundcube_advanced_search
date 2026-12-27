@@ -130,9 +130,15 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
     margin: .15rem .25rem .15rem 0;
 }
 
-#adsearch-popup .adv-search-hint {
+#adsearch-popup .adv-search-hint,
+#adsearch-popup .adv-search-native-fields {
     margin: .75rem .25rem 0;
     font-size: .875rem;
+}
+
+#adsearch-popup .adv-search-native-fields {
+    margin-top: .25rem;
+    font-weight: 600;
 }
 
 #adsearch-popup button:focus-visible,

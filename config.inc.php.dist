@@ -17,7 +17,10 @@ $rcmail_config['advanced_search_plugin'] = array(
     'size_criteria' => array('LARGER', 'SMALLER'),
 
     // Prefered criteria to show on the top of lists
-    'prefered_criteria' => array('SUBJECT', 'SUBJECT_OR_FROM', 'BODY', 'HEADER FROM', 'HEADER TO', 'SENTSINCE', 'LARGER'),
+    'prefered_criteria' => array('QUICK_SEARCH', 'SUBJECT', 'SUBJECT_OR_FROM', 'BODY', 'HEADER FROM', 'HEADER TO', 'SENTSINCE', 'LARGER'),
+
+    // Default field for new searches; use SUBJECT to keep subject-only as the default
+    'default_criterion' => 'QUICK_SEARCH',
 
     // Other criteria, anything not in the above lists, except 'prefered_criteria'
     'other_criteria' => array('SUBJECT', 'BODY', 'KEYWORD', 'LARGER', 'SMALLER'),
@@ -44,6 +47,7 @@ $rcmail_config['advanced_search_plugin'] = array(
         'SINCE' => 'Since',
         'SMALLER' => 'Smaller Than',
         'SUBJECT' => 'Subject Contains',
-        'SUBJECT_OR_FROM' => 'Subject or From'
+        'SUBJECT_OR_FROM' => 'Subject or From',
+        'QUICK_SEARCH' => 'Quick search fields'
     )
 );

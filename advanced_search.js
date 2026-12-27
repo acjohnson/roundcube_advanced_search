@@ -27,6 +27,11 @@
         flag_criteria: [],
         email_criteria: [],
         size_criteria: [],
+        default_criterion: 'QUICK_SEARCH',
+        quick_current_folder: 'INBOX',
+        quick_headers: [],
+        quick_mods: null,
+        quick_header_labels: {},
         row: null
     };
 
@@ -64,13 +69,67 @@
         }
     };
 
+    var quick_search_headers = function(folder) {
+        var supported = ['subject', 'from', 'to', 'cc', 'bcc', 'replyto', 'followupto', 'body', 'text'];
+        var current = folder === 'all' || !folder ? rcmail.env.mailbox || $.stack.quick_current_folder || 'INBOX' : folder;
+        var mods = rcmail.env.search_mods;
+        if (!mods || !Object.keys(mods).length) { mods = $.stack.quick_mods; }
+        var selected;
+        if (mods && typeof mods === 'object') {
+            selected = mods[current] || mods['*'];
+        } else if (current === rcmail.env.mailbox && $.stack.quick_headers && $.stack.quick_headers.length) {
+            return $.stack.quick_headers.slice();
+        } else if (current === rcmail.env.sent_mailbox || current === rcmail.env.drafts_mailbox || current === 'Sent' || current === 'Drafts') {
+            return ['subject', 'to'];
+        } else {
+            return ['subject', 'from'];
+        }
+        var headers = [];
+        if (selected && typeof selected === 'object') {
+            for (var key in selected) {
+                if (!Object.prototype.hasOwnProperty.call(selected, key)) { continue; }
+                var header = (Array.isArray(selected) ? selected[key] : key);
+                if (typeof header !== 'string') { continue; }
+                header = header.toLowerCase();
+                if ($.inArray(header, supported) >= 0 && $.inArray(header, headers) < 0) {
+                    headers.push(header);
+                }
+            }
+        }
+        return headers.length ? headers : ['subject'];
+    };
+
+    var quick_header_label = function(header) {
+        return $.stack.quick_header_labels[header] || { subject: 'Subject', from: 'From', to: 'To', cc: 'Cc', bcc: 'Bcc', replyto: 'Reply-To', followupto: 'Followup-To', body: 'Body', text: 'Entire message' }[header] || header;
+    };
+
+    var update_quick_fields = function($form) {
+        var $fields = $form.find('.adv-search-native-fields');
+        if (!$fields.length) { return; }
+        var folder = $form.find('[name=folder]').val();
+        var headers = quick_search_headers(folder).map(quick_header_label);
+        var label = rcmail.gettext('quick_search_fields', 'advanced_search');
+        if (label === 'quick_search_fields' || label === '[quick_search_fields]') { label = 'Quick search fields:'; }
+        $fields.text(label + ' ' + headers.join(', '));
+    };
+
+    var set_default_filter = function($row, preferred) {
+        var $select = $row.find('[name=filter]');
+        var value = preferred || $.stack.default_criterion || 'QUICK_SEARCH';
+        if ($select.find('option').filter(function() { return $(this).val() === value; }).length) {
+            $select.val(value);
+        }
+    };
+
     var reset_form = function() {
         if ($.stack.html && $('#adsearch-popup').length) {
             $('#adsearch-popup').replaceWith($.stack.html);
         }
         var $form = $('#adsearch-popup form');
         style_search_controls($form);
+        set_default_filter($form.find('tr.adv-search-criteria').first());
         $form.find('select[name=filter], select[name=folder]').trigger('change');
+        update_quick_fields($form);
         resize_search_dialog();
         return $form;
     };
@@ -176,6 +235,11 @@
         $.stack.flag_criteria = r.flag_criteria || [];
         $.stack.email_criteria = r.email_criteria || [];
         $.stack.size_criteria = r.size_criteria || ['LARGER', 'SMALLER'];
+        $.stack.default_criterion = r.default_criterion || 'QUICK_SEARCH';
+        $.stack.quick_current_folder = r.quick_current_folder || rcmail.env.mailbox || 'INBOX';
+        $.stack.quick_headers = r.quick_headers || [];
+        $.stack.quick_mods = r.quick_mods || null;
+        $.stack.quick_header_labels = r.quick_header_labels || {};
         $.stack.row = r.row;
         $.stack.html = r.html;
 
@@ -426,13 +490,15 @@
         }
 
         var $form = $(this);
+        var folder = $form.find('[name=folder]').val();
         search_in_progress = true;
         search_loading = rcmail.set_busy(true, 'loading');
         track_search_request(rcmail.http_post('plugin.trigger_search', {
             search: data,
             current_folder: rcmail.env.mailbox,
-            folder: $form.find('[name=folder]').val(),
-            sub_folders: $form.find('[name=subfolder]').prop('checked')
+            folder: folder,
+            sub_folders: $form.find('[name=subfolder]').prop('checked'),
+            quick_headers: quick_search_headers(folder).join(',')
         }, search_loading));
     });
 
@@ -457,8 +523,11 @@
     $(document).on('click', '#adsearch-popup button[name=add]', function(e) {
         e.preventDefault();
         var $row = $($.stack.row);
+        var current = $(this).closest('tr').find('[name=filter]').val();
+        var inherit = $.inArray(current, ['QUICK_SEARCH', 'SUBJECT', 'SUBJECT_OR_FROM']) >= 0 ? current : null;
         $(this).closest('tr').after($row);
         style_search_controls($row);
+        set_default_filter($row, inherit);
         $row.find('[name=filter]').trigger('change');
         resize_search_dialog();
         $row.find('[name=filter-val]').focus();
@@ -563,7 +632,9 @@
      * @param {object} e The event element
      */
     $(document).on('change', '#adsearch-popup select[name=folder]', function() {
-        $(this).closest('form').find('.sub-folders').toggle($(this).val() !== 'all');
+        var $form = $(this).closest('form');
+        $form.find('.sub-folders').toggle($(this).val() !== 'all');
+        update_quick_fields($form);
     });
 
     /**
@@ -577,6 +648,7 @@
         if ($('#adsearch-popup').length) {
             var $dialog = $('#adsearch-popup').closest('div.ui-dialog-content');
             if ($dialog.length && $dialog.dialog('instance')) {
+                update_quick_fields($('#adsearch-popup form'));
                 resize_search_dialog();
                 $dialog.dialog('open');
             }

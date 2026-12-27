@@ -282,6 +282,12 @@ function revision_call($method, ...$args)
     $reflection->setAccessible(true);
     return $reflection->invoke(null, ...$args);
 }
+function instance_call($plugin, $method, ...$args)
+{
+    $reflection = new ReflectionMethod($plugin, $method);
+    $reflection->setAccessible(true);
+    return $reflection->invoke($plugin, ...$args);
+}
 function revision_fixture($path, $contents)
 {
     if (!is_dir(dirname($path))) { mkdir(dirname($path), 0777, true); }
@@ -410,6 +416,25 @@ try {
     same('HEADER FROM "ebay" HEADER SUBJECT order', $plugin->get_search_query([
         part('HEADER FROM', 'ebay'), part('SUBJECT', 'order'),
     ]), 'sender and subject can be combined to find a native default sender match');
+    $native_inbox = 'OR HEADER SUBJECT ebay HEADER FROM ebay OR HEADER SUBJECT order HEADER FROM order';
+    same($native_inbox, $plugin->get_search_query([part('QUICK_SEARCH', 'ebay order')]), 'quick search fields use native Inbox defaults without changing Subject Contains');
+    same($native_inbox, $plugin->get_search_query([part('QUICK_SEARCH', 'ebay'), part('QUICK_SEARCH', 'order')]), 'separate quick search fields are equivalent to a single field');
+    same('HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay order')], 'subject'), 'quick search follows a subject-only native preference');
+    same('HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([part('SUBJECT', 'ebay order')], 'body,from'), 'explicit Subject stays subject-only even when native fields differ');
+    same('BODY ebay BODY order', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay order')], 'body'), 'quick search can follow a body-only native preference');
+    same('TEXT "ebay order"', $plugin->get_search_query([part('QUICK_SEARCH', '"ebay order"')], 'text'), 'entire message preference and quoted phrase');
+    same('OR HEADER SUBJECT ebay HEADER TO ebay', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay')], 'subject,to'), 'custom native recipient field');
+    same('OR HEADER SUBJECT ebay HEADER FROM ebay', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay')], ' SUBJECT,from,subject,invalid '), 'native headers are normalized, deduplicated and whitelisted');
+    same('HEADER SUBJECT ebay', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay')], []), 'empty native headers fall back to Subject');
+    same('HEADER SUBJECT ebay', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay')], ['invalid' => 1]), 'unknown native headers cannot inject predicates');
+    same('OR HEADER SUBJECT ebay (OR HEADER REPLY-TO ebay HEADER MAIL-REPLY-TO ebay)', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay')], ['subject', 'replyto']), 'Reply-To aliases are grouped when combined with other fields');
+    same('OR HEADER FOLLOWUP-TO ebay HEADER MAIL-FOLLOWUP-TO ebay', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay')], ['followupto']), 'Followup-To aliases match native behavior');
+    same('NOT (OR HEADER SUBJECT ebay HEADER FROM ebay)', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay', 'and', true)]), 'quick search Not wraps every field');
+    same('OR (OR HEADER SUBJECT ebay HEADER FROM ebay) BODY "x"', $plugin->get_search_query([part('QUICK_SEARCH', 'ebay'), part('BODY', 'x', 'or')]), 'quick search fields are atomic in an outer row OR');
+    same('HEADER SUBJECT AND HEADER SUBJECT OR', $plugin->get_search_query([part('QUICK_SEARCH', 'AND OR')], 'subject'), 'quick field words remain literal and row controls provide boolean operators');
+    $quick_parts = [part('QUICK_SEARCH', 'ebay')];
+    truth(instance_call($plugin, 'search_request', $quick_parts, 'INBOX', false, ['subject']) !== instance_call($plugin, 'search_request', $quick_parts, 'INBOX', false, ['subject', 'from']), 'quick search IDs vary with native fields');
+    same(instance_call($plugin, 'search_request', [part('SUBJECT', 'ebay')], 'INBOX', false, ['subject']), instance_call($plugin, 'search_request', [part('SUBJECT', 'ebay')], 'INBOX', false, ['subject', 'from']), 'explicit subject search ID does not depend on native fields');
     same('OR HEADER SUBJECT ebay HEADER SUBJECT order', $plugin->get_search_query([
         part('SUBJECT', 'ebay'), part('SUBJECT', 'order', 'or'),
     ]), 'subject OR remains grouped');
@@ -445,6 +470,32 @@ try {
     same(0, $plugin->get_search_query([part('SUBJECT', "a\0b")]), 'NUL rejected');
     same('HEADER SUBJECT "x\\" OR ALL OR SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', 'x" OR ALL OR SUBJECT "y')]), 'IMAP search predicate injection escaped');
     same('HEADER SUBJECT "x\\" Z999 UID STORE 1:* +FLAGS (\\\\Deleted) Z998 SUBJECT \\"y"', $plugin->get_search_query([part('SUBJECT', "x\"\r\nZ999 UID STORE 1:* +FLAGS (\\Deleted)\r\nZ998 SUBJECT \"y")]), 'IMAP command injection neutralized');
+
+    [$plugin, $rc] = plugin();
+    $rc->config->set('sent_mbox', 'Sent');
+    same(['subject', 'from'], instance_call($plugin, 'quick_search_headers', 'INBOX'), 'native defaults for Inbox');
+    same(['subject', 'to'], instance_call($plugin, 'quick_search_headers', 'Sent'), 'native defaults for Sent');
+    same(['subject', 'to'], instance_call($plugin, 'quick_search_headers', 'Drafts'), 'native defaults for Drafts');
+    $rc->config->set('search_mods', ['*' => ['subject' => 1, 'from' => 1], 'Archive' => ['body' => 1], 'INBOX' => ['subject' => 1]]);
+    same(['subject'], instance_call($plugin, 'quick_search_headers', 'INBOX'), 'folder-specific native preference overrides wildcard');
+    same(['body'], instance_call($plugin, 'quick_search_headers', 'Archive'), 'different folder native preference');
+    same(['subject', 'from'], instance_call($plugin, 'quick_search_headers', 'Other'), 'wildcard native preference fallback');
+    $_POST = ['search' => [part('QUICK_SEARCH', 'ebay order')], 'folder' => 'Archive', 'current_folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same('BODY ebay BODY order', $rc->storage->search_calls[0][1], 'search uses selected folder native preference when headers are not posted');
+    same(['body'], $rc->output->env['advanced_search_quick_headers'], 'search exposes its effective native fields');
+    same(['body'], $_SESSION['av_quick_headers'], 'search stores effective native fields for pagination');
+    $quick_request = $rc->output->env['search_request'];
+    $rc->output = new TestOutput();
+    $_POST = ['_page' => '1', '_search' => $quick_request, 'quick_headers' => 'subject'];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same(1, count($rc->storage->search_calls), 'quick search pagination reuses saved results');
+    same(['body'], $rc->output->env['advanced_search_quick_headers'], 'pagination ignores changed headers from a different request');
+    $rc->output = new TestOutput();
+    $_POST = ['search' => [part('QUICK_SEARCH', 'ebay order')], 'folder' => 'INBOX', 'quick_headers' => 'subject,from'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same($native_inbox, $rc->storage->search_calls[1][1], 'browser native preference is used when it differs from saved configuration');
+    truth($quick_request !== $rc->output->env['search_request'], 'different folders or native headers cannot reuse an old search');
 
     [$plugin, $rc] = plugin();
     $_POST = ['search_name' => '  Café <team>  ', 'search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX', 'sub_folders' => 'true'];

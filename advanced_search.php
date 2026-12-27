@@ -21,6 +21,7 @@ class advanced_search extends rcube_plugin
     const PLUGIN_VERSION = '3.7.1';
     const SEARCH_REQUEST = 'advanced_search_active';
     const PLUGIN_PACKAGE = 'acjohnson/advanced_search';
+    const QUICK_HEADERS = ['subject', 'from', 'to', 'cc', 'bcc', 'replyto', 'followupto', 'body', 'text'];
     const PLUGIN_INFO = array(
         'name' => 'advanced_search',
         'vendor' => 'Aaron Johnson',
@@ -220,9 +221,16 @@ class advanced_search extends rcube_plugin
             || (is_string($value) && preg_match('/^' . self::SEARCH_REQUEST . '_[a-f0-9]{32}$/D', $value) === 1);
     }
 
-    private function search_request($parts, $folder, $sub_folders)
+    private function search_request($parts, $folder, $sub_folders, $quick_headers = [])
     {
-        return self::SEARCH_REQUEST . '_' . md5(serialize([$parts, $folder, $sub_folders]));
+        $context = [$parts, $folder, $sub_folders];
+        foreach ($parts as $part) {
+            if (($part['filter'] ?? null) === 'QUICK_SEARCH') {
+                $context[] = $quick_headers;
+                break;
+            }
+        }
+        return self::SEARCH_REQUEST . '_' . md5(serialize($context));
     }
 
     /**
@@ -509,6 +517,66 @@ class advanced_search extends rcube_plugin
         return array_values(array_unique($flags));
     }
 
+    private function normalize_quick_headers($headers)
+    {
+        if (is_string($headers)) {
+            $headers = explode(',', $headers);
+        } elseif (is_array($headers)) {
+            $values = [];
+            foreach ($headers as $key => $value) {
+                $values[] = is_int($key) ? $value : $key;
+            }
+            $headers = $values;
+        } else {
+            $headers = [];
+        }
+
+        $normalized = [];
+        foreach ($headers as $header) {
+            if (!is_string($header)) { continue; }
+            $header = strtolower(trim($header));
+            if (in_array($header, self::QUICK_HEADERS, true) && !in_array($header, $normalized, true)) {
+                $normalized[] = $header;
+            }
+        }
+        return $normalized ?: ['subject'];
+    }
+
+    private function quick_header_label($header)
+    {
+        $fallback = ['subject' => 'Subject', 'from' => 'From', 'to' => 'To', 'cc' => 'Cc', 'bcc' => 'Bcc', 'replyto' => 'Reply-To', 'followupto' => 'Followup-To', 'body' => 'Body', 'text' => 'Entire message'][$header] ?? ucfirst($header);
+        $key = $header === 'text' ? 'msgtext' : $header;
+        $translated = $this->rc->gettext($key);
+        return $translated === $key || $translated === '[' . $key . ']' ? $fallback : $translated;
+    }
+
+    private function quick_search_modifiers()
+    {
+        $mods = $this->rc->config->get('search_mods');
+        if (empty($mods)) {
+            $mods = ['*' => ['subject' => 1, 'from' => 1]];
+            foreach (['sent', 'drafts'] as $type) {
+                $configured = $this->rc->config->get($type . '_mbox');
+                if (is_string($configured) && $configured !== '') {
+                    $mods[$configured] = ['subject' => 1, 'to' => 1];
+                }
+            }
+        }
+        return is_array($mods) ? $mods : [];
+    }
+
+    private function quick_search_headers($folder = null, $requested = null)
+    {
+        if ($requested !== null) {
+            return $this->normalize_quick_headers($requested);
+        }
+
+        $folder = $folder ?: $this->rc->get_storage()->get_folder() ?: 'INBOX';
+        $mods = $this->quick_search_modifiers();
+        $selected = array_key_exists($folder, $mods) ? $mods[$folder] : ($mods['*'] ?? []);
+        return $this->normalize_quick_headers($selected);
+    }
+
     private function normalize_search_parts($input)
     {
         if (!is_array($input) || count($input) > 100) {
@@ -521,7 +589,7 @@ class advanced_search extends rcube_plugin
                 return false;
             }
             $filter = strtoupper(trim($part['filter']));
-            if (!array_key_exists($filter, (array) ($this->config['criteria'] ?? []))) {
+            if (!array_key_exists($filter, (array) ($this->config['criteria'] ?? [])) && !in_array($filter, ['QUICK_SEARCH', 'SUBJECT_OR_FROM'], true)) {
                 return false;
             }
             $method = $part['method'] ?? 'and';
@@ -620,14 +688,48 @@ class advanced_search extends rcube_plugin
         return $terms;
     }
 
+    private function quick_header_command($header, $escaped)
+    {
+        switch ($header) {
+            case 'body':
+                return ['command' => 'BODY ' . $escaped, 'group' => false];
+            case 'text':
+                return ['command' => 'TEXT ' . $escaped, 'group' => false];
+            case 'replyto':
+                return ['command' => 'OR HEADER REPLY-TO ' . $escaped . ' HEADER MAIL-REPLY-TO ' . $escaped, 'group' => true];
+            case 'followupto':
+                return ['command' => 'OR HEADER FOLLOWUP-TO ' . $escaped . ' HEADER MAIL-FOLLOWUP-TO ' . $escaped, 'group' => true];
+            default:
+                return ['command' => 'HEADER ' . strtoupper($header) . ' ' . $escaped, 'group' => false];
+        }
+    }
+
+    private function quick_term_command($headers, $escaped)
+    {
+        $commands = [];
+        foreach ($headers as $header) {
+            $commands[] = $this->quick_header_command($header, $escaped);
+        }
+        if (count($commands) === 1) {
+            return $commands[0];
+        }
+
+        $operands = [];
+        foreach ($commands as $part) {
+            $operands[] = $part['group'] ? '(' . $part['command'] . ')' : $part['command'];
+        }
+        return ['command' => str_repeat('OR ', count($commands) - 1) . implode(' ', $operands), 'group' => true];
+    }
+
     /**
      * This function generates the IMAP compatible search query based on the request data (by javascript).
      *
      * @param array $search_part The raw criterion sent by JavaScript
+     * @param array $quick_headers Native quick-search headers for the selected folder
      *
      * @return array|int
      */
-    private function process_search_part($search_part)
+    private function process_search_part($search_part, $quick_headers = [])
     {
         $filter = $search_part['filter'];
         $value = $search_part['filter-val'];
@@ -643,22 +745,25 @@ class advanced_search extends rcube_plugin
             return ['command' => $negated ? 'UNDELETED' : 'NOT UNDELETED', 'group' => false];
         }
 
-        if ($filter === 'SUBJECT' || $filter === 'SUBJECT_OR_FROM') {
+        if (in_array($filter, ['SUBJECT', 'SUBJECT_OR_FROM', 'QUICK_SEARCH'], true)) {
             $terms = $this->subject_terms($value);
             if (!$terms) {
                 return 1;
             }
+            $headers = $filter === 'SUBJECT' ? ['subject'] : ($filter === 'SUBJECT_OR_FROM' ? ['subject', 'from'] : $quick_headers);
+            $headers = $this->normalize_quick_headers($headers);
             $commands = [];
+            $group = false;
             foreach ($terms as $term) {
                 $escaped = rcube_imap_generic::escape($term);
                 // Roundcube's quick search uses HEADER SUBJECT, including for repeated
                 // subject headers; IMAP SUBJECT can inspect only the envelope subject.
-                $commands[] = $filter === 'SUBJECT_OR_FROM'
-                    ? 'OR HEADER SUBJECT ' . $escaped . ' HEADER FROM ' . $escaped
-                    : 'HEADER SUBJECT ' . $escaped;
+                $term_command = $this->quick_term_command($headers, $escaped);
+                $commands[] = $term_command['command'];
+                $group = $group || $term_command['group'];
             }
             $command = implode(' ', $commands);
-            $group = count($commands) > 1 || $filter === 'SUBJECT_OR_FROM';
+            $group = $group || count($commands) > 1;
             if ($negated) {
                 $command = 'NOT ' . ($group ? '(' . $command . ')' : $command);
                 $group = false;
@@ -713,14 +818,26 @@ class advanced_search extends rcube_plugin
      * This function generates the IMAP compatible search query based on the request data (by javascript).
      *
      * @param array $input The raw criteria data sent by javascript
+     * @param array|string|null $quick_headers Native quick-search fields for the selected folder
      *
      * @return The final search command
      */
-    public function get_search_query($input)
+    public function get_search_query($input, $quick_headers = null)
     {
         $parts = $this->normalize_search_parts($input);
         if ($parts === false) {
             return 0;
+        }
+        if ($quick_headers !== null) {
+            $quick_headers = $this->normalize_quick_headers($quick_headers);
+        } else {
+            $quick_headers = [];
+            foreach ($parts as $part) {
+                if ($part['filter'] === 'QUICK_SEARCH') {
+                    $quick_headers = $this->quick_search_headers();
+                    break;
+                }
+            }
         }
 
         $command = [];
@@ -728,7 +845,7 @@ class advanced_search extends rcube_plugin
             if ($this->boolean_value($part['excluded'])) {
                 continue;
             }
-            $part_command = $this->process_search_part($part);
+            $part_command = $this->process_search_part($part, $quick_headers);
             if ($part_command === 0) {
                 return 0;
             }
@@ -799,7 +916,12 @@ class advanced_search extends rcube_plugin
             'date_criteria' => $this->config['date_criteria'] ?? [],
             'flag_criteria' => $this->config['flag_criteria'] ?? [],
             'email_criteria' => $this->config['email_criteria'] ?? [],
-            'size_criteria' => $this->config['size_criteria'] ?? ['LARGER', 'SMALLER'], ];
+            'size_criteria' => $this->config['size_criteria'] ?? ['LARGER', 'SMALLER'],
+            'default_criterion' => $this->config['default_criterion'] ?? 'QUICK_SEARCH',
+            'quick_current_folder' => $this->rc->get_storage()->get_folder() ?: 'INBOX',
+            'quick_headers' => $this->quick_search_headers($this->rc->get_storage()->get_folder()),
+            'quick_mods' => $this->quick_search_modifiers(),
+            'quick_header_labels' => array_combine(self::QUICK_HEADERS, array_map([$this, 'quick_header_label'], self::QUICK_HEADERS)), ];
 
         $this->rc->output->command('plugin.show', $ret);
         $this->rc->output->send();
@@ -833,13 +955,16 @@ class advanced_search extends rcube_plugin
         $layout_table->add(['class' => 'adv-search-bottom-action'], $search_button->show());
         $layout_table->add(['class' => 'adv-search-secondary-actions'], $save_button . ' ' . $reset_button->show() . ' ' . $delete_button->show());
 
+        $native_fields = array_map([$this, 'quick_header_label'], $this->quick_search_headers($this->rc->get_storage()->get_folder()));
         return html::tag(
             'div',
             ['id' => 'adsearch-popup'],
             html::tag(
                 'form',
                 ['method' => 'post', 'action' => '#'],
-                $layout_table->show() . html::tag('p', ['class' => 'adv-search-hint'], rcube::Q($this->gettext('subject_search_hint')))
+                $layout_table->show()
+                    . html::tag('p', ['class' => 'adv-search-hint'], rcube::Q($this->gettext('subject_search_hint')))
+                    . html::tag('p', ['class' => 'adv-search-native-fields', 'aria-live' => 'polite'], rcube::Q($this->gettext('quick_search_fields') . ' ' . implode(', ', $native_fields)))
             )
         );
     }
@@ -859,8 +984,16 @@ class advanced_search extends rcube_plugin
         $optgroups = '';
 
         $criteria = (array) ($this->config['criteria'] ?? []);
+        $criteria['QUICK_SEARCH'] = $criteria['QUICK_SEARCH'] ?? $this->gettext('QUICK_SEARCH');
+        $criteria['SUBJECT_OR_FROM'] = $criteria['SUBJECT_OR_FROM'] ?? $this->gettext('SUBJECT_OR_FROM');
+        $preferred = (array) ($this->config['prefered_criteria'] ?? []);
+        if (!in_array('QUICK_SEARCH', $preferred, true)) { array_unshift($preferred, 'QUICK_SEARCH'); }
+        if (!in_array('SUBJECT_OR_FROM', $preferred, true)) { $preferred[] = 'SUBJECT_OR_FROM'; }
+        $default = $this->config['default_criterion'] ?? 'QUICK_SEARCH';
+        if (!isset($criteria[$default])) { $default = 'QUICK_SEARCH'; }
+        $selected = false;
         $all_criteria = [
-            $this->gettext('Common') => $this->config['prefered_criteria'] ?? [],
+            $this->gettext('Common') => $preferred,
             $this->gettext('Addresses') => $this->config['email_criteria'] ?? [],
             $this->gettext('Dates') => $this->config['date_criteria'] ?? [],
             $this->gettext('Flags') => $this->config['flag_criteria'] ?? [],
@@ -871,7 +1004,9 @@ class advanced_search extends rcube_plugin
             $options = '';
             foreach ((array) $specific_criteria as $value) {
                 if (isset($criteria[$value])) {
-                    $options .= html::tag('option', ['value' => $value], rcube::Q($criteria[$value]));
+                    $attributes = ['value' => $value];
+                    if (!$selected && $value === $default) { $attributes['selected'] = 'selected'; $selected = true; }
+                    $options .= html::tag('option', $attributes, rcube::Q($criteria[$value]));
                 }
             }
             if ($options !== '') {
@@ -952,14 +1087,6 @@ class advanced_search extends rcube_plugin
         $storage = $this->rc->get_storage();
         $search = $inPagination ? ($_SESSION['av_search'] ?? null) : rcube_utils::get_input_value('search', rcube_utils::INPUT_POST, true);
         $parts = $this->normalize_search_parts($search);
-        $search_str = $this->get_search_query($search);
-        if ($parts === false || $search_str === 0 || $search_str === '') {
-            $this->rc->output->show_message($this->gettext($parts === false || $search_str === 0 ? 'invalidcriteria' : 'emptysearch'), 'error');
-            $this->rc->output->command('plugin.search_complete', false);
-            $this->rc->output->send();
-            return;
-        }
-
         $mbox = $inPagination ? ($_SESSION['av_folder'] ?? '') : rcube_utils::get_input_string('folder', rcube_utils::INPUT_POST, true);
         $current = $inPagination ? ($_SESSION['av_current_folder'] ?? $storage->get_folder() ?: 'INBOX') : rcube_utils::get_input_string('current_folder', rcube_utils::INPUT_POST, true);
         if (($mbox !== '' && !$this->valid_folder($mbox)) || ($current !== '' && !$this->valid_folder($current))) {
@@ -969,9 +1096,19 @@ class advanced_search extends rcube_plugin
             return;
         }
         $mbox = strlen($mbox) ? $mbox : $storage->get_folder();
+        $requested_headers = $inPagination ? ($_SESSION['av_quick_headers'] ?? null) : rcube_utils::get_input_value('quick_headers', rcube_utils::INPUT_POST);
+        $quick_headers = $this->quick_search_headers($mbox === 'all' ? ($current ?: $storage->get_folder()) : $mbox, $requested_headers);
+        $search_str = $this->get_search_query($search, $quick_headers);
+        if ($parts === false || $search_str === 0 || $search_str === '') {
+            $this->rc->output->show_message($this->gettext($parts === false || $search_str === 0 ? 'invalidcriteria' : 'emptysearch'), 'error');
+            $this->rc->output->command('plugin.search_complete', false);
+            $this->rc->output->send();
+            return;
+        }
+
         $sub = $inPagination ? ($_SESSION['av_sub_folders'] ?? false) : rcube_utils::get_input_value('sub_folders', rcube_utils::INPUT_POST);
         $sub = $this->boolean_value($sub);
-        $request = $inPagination ? ($_SESSION['search_request'] ?? null) : $this->search_request($parts, $mbox, $sub);
+        $request = $inPagination ? ($_SESSION['search_request'] ?? null) : $this->search_request($parts, $mbox, $sub, $quick_headers);
         $saved = $inPagination && !empty($_SESSION['search']) && $this->is_search_request($request);
         $folders = $saved ? [] : $this->search_folders($mbox, $sub);
         if ($mbox !== 'all') {
@@ -1014,10 +1151,12 @@ class advanced_search extends rcube_plugin
         $_SESSION['av_folder'] = $mbox;
         $_SESSION['av_current_folder'] = $current;
         $_SESSION['av_sub_folders'] = $sub ? 'true' : 'false';
+        $_SESSION['av_quick_headers'] = $quick_headers;
 
         $flags = $this->search_flag_filters($parts);
         $this->rc->output->set_env('advanced_search_flag_filter', !empty($flags));
         $this->rc->output->set_env('advanced_search_flags', $flags);
+        $this->rc->output->set_env('advanced_search_quick_headers', $quick_headers);
         $this->rc->output->set_env('advanced_search_incomplete', !empty($result->incomplete));
         $this->rc->output->set_env('search_request', $request);
         $this->rc->output->set_env('search_text', '');

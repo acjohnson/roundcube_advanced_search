@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '..');
 const pluginSource = fs.readFileSync(path.join(root, 'advanced_search.js'), 'utf8');
 const jqueryUiSource = fs.readFileSync(require.resolve('jquery-ui-dist/jquery-ui.js'), 'utf8');
 
-const fields = '<select name="filter"><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option></select>'
+const fields = '<select name="filter"><option value="QUICK_SEARCH">Quick search fields</option><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option></select>'
     + '<label><input type="checkbox" name="not">Not</label>'
     + '<input name="filter-val" type="text">'
     + '<label><input type="checkbox" name="filter-exclude">Exclude</label>'
@@ -20,7 +20,7 @@ const html = '<div id="adsearch-popup"><form><table><tbody>'
     + '<tr class="adv-search-folder"><td><input type="submit" name="search" value="Search"></td><td><select name="folder"><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="all">All</option></select><label class="sub-folders"><input type="checkbox" name="subfolder">Subfolders</label></td></tr>'
     + '<tr class="adv-search-criteria"><td></td><td>' + fields + '</td></tr>'
     + '<tr class="adv-search-actions"><td></td><td><input type="button" id="save_the_search" value="Save"><input type="reset" value="Reset"><input type="button" name="delete" class="delete_search" value="Delete" style="display:none"></td></tr>'
-    + '</tbody></table></form></div>';
+    + '</tbody></table><p class="adv-search-native-fields" aria-live="polite">Quick search fields:</p></form></div>';
 
 function setup() {
     const dom = new JSDOM('<!doctype html><html><body><div id="message"></div></body></html>', {
@@ -221,6 +221,49 @@ test('subject and native-equivalent fields submit unmodified multiword and quote
     close(ctx);
 });
 
+test('native quick fields are the default and follow live folder options without broadening Subject', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    rcmail.env.search_mods = { '*': { subject: 1, from: 1 }, Archive: { body: 1 } };
+    openSearch(ctx);
+    const first = $('#adsearch-popup tr.adv-search-criteria').first();
+    assert.equal(first.find('[name=filter]').val(), 'QUICK_SEARCH');
+    assert.equal($('#adsearch-popup .adv-search-native-fields').text(), 'Quick search fields: Subject, From');
+    first.find('[name=filter-val]').val('ebay order');
+    $('#adsearch-popup form').trigger('submit');
+    let request = calls(ctx, 'request').at(-1)[2];
+    assert.equal(request.search[0].filter, 'QUICK_SEARCH');
+    assert.equal(request.quick_headers, 'subject,from');
+    rcmail.triggerEvent('plugin.search_complete', false);
+
+    rcmail.env.search_mods.INBOX = { subject: 1 };
+    $('#adsearch-popup [name=folder]').val('Archive').trigger('change');
+    assert.equal($('#adsearch-popup .adv-search-native-fields').text(), 'Quick search fields: Body');
+    $('#adsearch-popup form').trigger('submit');
+    request = calls(ctx, 'request').at(-1)[2];
+    assert.equal(request.quick_headers, 'body');
+    rcmail.triggerEvent('plugin.search_complete', false);
+
+    $('#adsearch-popup [name=folder]').val('all').trigger('change');
+    assert.equal($('#adsearch-popup .adv-search-native-fields').text(), 'Quick search fields: Subject');
+    $('#adsearch-popup form').trigger('submit');
+    request = calls(ctx, 'request').at(-1)[2];
+    assert.equal(request.quick_headers, 'subject');
+    rcmail.triggerEvent('plugin.search_complete', false);
+
+    first.find('[name=filter]').val('SUBJECT').trigger('change');
+    first.find('[name=filter-val]').val('ebay');
+    first.find('button[name=add]').trigger('click');
+    const second = $('#adsearch-popup tr.adv-search-criteria').last();
+    assert.equal(second.find('[name=filter]').val(), 'SUBJECT');
+    second.find('[name=filter-val]').val('order');
+    $('#adsearch-popup form').trigger('submit');
+    request = calls(ctx, 'request').at(-1)[2];
+    assert.deepEqual(Array.from(request.search, part => part.filter), ['SUBJECT', 'SUBJECT']);
+    assert.equal(request.quick_headers, 'subject');
+    close(ctx);
+});
+
 test('dialog keeps Elastic styling and resizes without clipping mobile content', () => {
     const ctx = setup();
     const { $, window } = ctx;
@@ -264,9 +307,10 @@ test('dialog keeps Elastic styling and resizes without clipping mobile content',
     const operatorSelect = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-and-or select');
     assert.equal(operatorSelect.style.getPropertyValue('margin-top'), '0.15rem');
     assert.equal(operatorSelect.style.getPropertyValue('margin-right'), '0px');
-    const hint = Array.from(style.sheet.cssRules).find(item => item.selectorText === '#adsearch-popup .adv-search-hint');
-    assert.equal(hint.style.getPropertyValue('font-size'), '0.875rem');
     const rulesAll = Array.from(style.sheet.cssRules);
+    const hint = rulesAll.find(item => item.selectorText?.split(',').map(selector => selector.trim()).includes('#adsearch-popup .adv-search-hint'));
+    assert.equal(hint.style.getPropertyValue('font-size'), '0.875rem');
+    assert.ok(hint.selectorText.includes('#adsearch-popup .adv-search-native-fields'));
     const baseInput = rulesAll.find(item => item.selectorText === '#adsearch-popup input[name="filter-val"]');
     const darkInput = rulesAll.find(item => item.selectorText === 'html.dark-mode #adsearch-popup input[name="filter-val"]');
     const darkFocus = rulesAll.find(item => item.selectorText === 'html.dark-mode #adsearch-popup input[name="filter-val"]:focus');
