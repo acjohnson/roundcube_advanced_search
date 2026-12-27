@@ -69,6 +69,16 @@ class rcube_imap_generic
         }
         return '"' . addcslashes($value, '\\"') . '"';
     }
+    public static function sortHeaders($headers, $field, $order = 'ASC')
+    {
+        usort($headers, static function ($a, $b) use ($field, $order) {
+            $left = $a->{$field} ?? $a->uid;
+            $right = $b->{$field} ?? $b->uid;
+            $comparison = is_numeric($left) && is_numeric($right) ? $left <=> $right : strcasecmp((string) $left, (string) $right);
+            return $order === 'DESC' ? -$comparison : $comparison;
+        });
+        return $headers;
+    }
 }
 
 class TestConfig
@@ -111,23 +121,86 @@ class TestResult
 {
     public $multi = false;
     public $incomplete = false;
+    public $error = false;
     public $sets = [];
     public $folder;
     public $count;
     public $message_count;
     public $uids = null;
+    public $index = null;
+    public $sort = null;
+    public $order = 'ASC';
 
     public function __construct($folder, $count = 0, $multi = false)
     {
         $this->folder = $folder;
         $this->count = $count;
-        $this->multi = $multi;
+        $this->multi = $multi || is_array($folder);
     }
 
-    public function count() { return $this->count; }
-    public function count_messages() { return $this->message_count ?? $this->count; }
-    public function get_parameters($key) { return $key === 'MAILBOX' ? $this->folder : null; }
-    public function get_compressed() { return $this->uids === null ? ($this->count ? '1:' . $this->count : '') : $this->uids; }
+    public function count() { return $this->multi && $this->sets ? array_sum(array_map(static function ($set) { return $set->count(); }, $this->sets)) : $this->count; }
+    public function count_messages() { return $this->message_count ?? $this->count(); }
+    public function get_parameters($key) { return $key === 'MAILBOX' ? $this->folder : ($key === 'SORT' ? $this->sort : ($key === 'ORDER' ? $this->order : null)); }
+    public function get_compressed() { return $this->multi ? '' : ($this->uids === null ? ($this->count ? '1:' . $this->count : '') : $this->uids); }
+    public function is_error() { return $this->error; }
+    public function get()
+    {
+        if ($this->multi) {
+            if ($this->index !== null) { return $this->index; }
+            $index = [];
+            foreach ($this->sets as $set) { foreach ($set->get() as $uid) { $index[] = $uid . '-' . $set->folder; } }
+            return $index;
+        }
+        $list = [];
+        foreach (explode(',', $this->get_compressed()) as $part) {
+            if ($part === '') { continue; }
+            $range = explode(':', $part);
+            foreach (range((int) $range[0], (int) ($range[1] ?? $range[0])) as $uid) { $list[] = (string) $uid; }
+        }
+        return $list;
+    }
+    public function filter($uids)
+    {
+        if ($this->multi) { return; }
+        $filtered = array_values(array_intersect($this->get(), $uids));
+        $this->uids = implode(',', $filtered);
+        $this->count = count($filtered);
+        $this->message_count = null;
+    }
+    public function add($set)
+    {
+        $this->sets[] = $set;
+        if (!empty($set->incomplete)) { $this->incomplete = true; }
+    }
+    public function set_message_index($headers, $sort, $order)
+    {
+        $this->index = array_map(static function ($header) { return $header->uid . '-' . $header->folder; }, $headers);
+        $this->sort = $sort;
+        $this->order = $order;
+    }
+    public function revert()
+    {
+        $this->order = $this->order === 'ASC' ? 'DESC' : 'ASC';
+        if ($this->multi) { $this->index = array_reverse($this->get()); foreach ($this->sets as $set) { $set->revert(); } }
+        else { $this->uids = implode(',', array_reverse($this->get())); }
+    }
+}
+
+class TestThreadResult extends TestResult
+{
+    public $tree;
+    public $raw;
+    public function __construct($folder, $tree) { parent::__construct($folder); $this->tree = $tree; }
+    public function get_tree() { return $this->tree; }
+    public function get()
+    {
+        $flatten = static function ($tree) use (&$flatten) { $uids = []; foreach ($tree as $uid => $children) { $uids[] = (string) $uid; $uids = array_merge($uids, $flatten($children)); } return $uids; };
+        return $flatten($this->tree);
+    }
+    public function count() { return count($this->tree); }
+    public function count_messages() { return count($this->get()); }
+    public function get_compressed() { return implode(',', $this->get()); }
+    public function init($raw) { $this->raw = $raw; }
 }
 
 class TestStorage
@@ -138,11 +211,14 @@ class TestStorage
     public $page = 1;
     public $search_set = null;
     public $search_calls = [];
+    public $imap_calls = [];
     public $refresh_calls = 0;
     public $list_calls = [];
+    public $fetch_calls = [];
     public $folders = ['INBOX', 'Archive'];
     public $result = null;
     public $refresh_result = null;
+    public $hook = null;
 
     public function get_folder() { return $this->folder; }
     public function set_folder($folder) { $this->folder = $folder; }
@@ -160,20 +236,38 @@ class TestStorage
     public function search($folders, $query, $charset, $sort)
     {
         $this->search_calls[] = [$folders, $query, $charset, $sort];
-        $result = $this->result ?: new TestResult(is_array($folders) ? $folders[0] : $folders, 2, is_array($folders) && count($folders) > 1);
-        $this->set_search_set([$query, $result, $charset, $sort, false]);
+        $args = ['folder' => $folders, 'search' => $query, 'charset' => $charset, 'sort_field' => $sort, 'result' => null];
+        if ($this->hook) { $args = call_user_func($this->hook, $args); }
+        if (!empty($args['result'])) { $result = $args['result']; }
+        else {
+            $this->imap_calls[] = [$folders, $query, $charset, $sort];
+            $result = $this->result ?: new TestResult(is_array($folders) ? $folders[0] : $folders, 2, is_array($folders) && count($folders) > 1);
+        }
+        $this->set_search_set([$args['search'], $result, $charset, $sort, $args['search_sorted'] ?? false]);
         return $result;
     }
     public function refresh_search()
     {
         $this->refresh_calls++;
         if ($this->refresh_result) { $this->search_set[1] = $this->refresh_result; }
+        elseif ($this->hook && !empty($_SESSION['av_refinement_snapshot'])) {
+            $set = $this->search_set;
+            $folders = $set[1]->get_parameters('MAILBOX');
+            $this->search($folders, $set[0], $set[2], $set[3]);
+        }
         return $this->search_set;
     }
     public function list_messages($folder, $page, $sort, $order)
     {
         $this->list_calls[] = [$folder, $page, $sort, $order];
         return [];
+    }
+    public function fetch_headers($folder, $uids, $sort = true, $force = false)
+    {
+        $this->fetch_calls[] = [$folder, $uids];
+        $headers = [];
+        foreach ($uids as $uid) { $headers[$uid] = (object) ['uid' => $uid, 'folder' => $folder, 'subject' => sprintf('%04d', $uid), 'date' => '2026-12-26']; }
+        return $headers;
     }
     public function list_folders_subscribed($root = '', $name = '*', $filter = null, $rights = null, $skip_sort = false)
     {
@@ -270,6 +364,7 @@ function plugin()
         'target_menu' => 'messagemenu',
     ]);
     property($plugin, 'i18n_strings', ['has_been_saved' => 'has been saved', 'has_been_deleted' => 'has been deleted']);
+    $rc->storage->hook = [$plugin, 'imap_search_before'];
     $_GET = $_POST = $_REQUEST = $_SESSION = [];
     rcmail_action_mail_index::$lists = [];
     return [$plugin, $rc];
@@ -801,6 +896,105 @@ try {
     response(function () use ($plugin) { $plugin->trigger_search(); });
     same(['INBOX', 'Trash'], $rc->storage->search_calls[0][0], 'multifolder refinement omits folders with no prior results');
     same(['INBOX' => 'UID 4,7 (HEADER SUBJECT original) (HEADER SUBJECT new)', 'Trash' => 'UID 9 (HEADER SUBJECT original) (HEADER SUBJECT new)'], $rc->storage->search_calls[0][1], 'each folder is restricted to its own prior UIDs');
+
+    [$plugin, $rc] = plugin();
+    $large = implode(',', range(2, 2200, 2));
+    truth(strlen($large) > advanced_search::MAX_UID_QUERY, 'sparse UID fixture exceeds the IMAP command bound');
+    same(true, instance_call($plugin, 'valid_uid_set', '1:3,8,10:12'), 'bounded UID ranges are valid');
+    same(false, instance_call($plugin, 'valid_uid_set', '1,,3'), 'malformed UID sets are rejected');
+    same(false, instance_call($plugin, 'valid_uid_set', '0,3'), 'UID zero is rejected');
+    same(false, instance_call($plugin, 'valid_uid_set', '9:3'), 'reversed UID ranges are rejected');
+    same(false, instance_call($plugin, 'valid_uid_set', '4294967296'), 'UIDs outside the IMAP range are rejected');
+    same('1:3,8,10:12', instance_call($plugin, 'compress_uid_list', ['12', '1', '2', '3', '8', '10', '11', '2']), 'raw UID lists are normalized and compressed');
+    $ranges = instance_call($plugin, 'uid_ranges', '1:3,8,10:12');
+    same(true, instance_call($plugin, 'uid_in_ranges', 11, $ranges), 'large snapshot lookup matches range members');
+    same(false, instance_call($plugin, 'uid_in_ranges', 9, $ranges), 'large snapshot lookup excludes gaps');
+    $prior = new TestResult('INBOX', 1100);
+    $prior->uids = $large;
+    $_SESSION = ['search_request' => 'native-large', 'search' => ['HEADER SUBJECT original', $prior, 'UTF-8', 'date', false], 'search_scope' => 'base', 'mbox' => 'INBOX'];
+    $matched = new TestResult('INBOX', 1101);
+    $matched->uids = $large . ',2202';
+    $rc->storage->result = $matched;
+    $_POST = ['search' => [part('SUBJECT', 'new')], 'within_results' => 'true', '_search' => 'native-large'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same('(HEADER SUBJECT original) (HEADER SUBJECT new)', $rc->storage->imap_calls[0][1], 'oversized snapshots use a bounded semantic IMAP query');
+    same(1, count($rc->storage->imap_calls), 'large refinement runs one native IMAP search, not one per UID');
+    same(1100, $rc->storage->get_search_set()[1]->count_messages(), 'large result is intersected exactly in PHP');
+    same(false, in_array('2202', $rc->storage->get_search_set()[1]->get(), true), 'new matching mail cannot enter an oversized snapshot');
+    same($large, $_SESSION['av_refinement_snapshot']['uids']['INBOX'], 'the full oversized snapshot is retained only in session');
+    same('(HEADER SUBJECT original) (HEADER SUBJECT new)', $_SESSION['av_refinement_query'], 'oversized semantic parent remains reusable');
+    $request = $rc->output->env['search_request'];
+    $rc->output = new TestOutput();
+    $rc->storage->result = new TestResult('INBOX', 1101);
+    $rc->storage->result->uids = $large . ',2202';
+    $_POST = ['_search' => $request, '_page' => '1', '_refresh' => 'true'];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same(2, count($rc->storage->imap_calls), 'refresh reruns only the bounded native query');
+    same(1100, $rc->storage->get_search_set()[1]->count_messages(), 'refresh preserves the large exact snapshot');
+    same(false, in_array('2202', $rc->storage->get_search_set()[1]->get(), true), 'new matching mail cannot enter on refresh');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Large refinement', 'search' => [part('SUBJECT', 'new')], 'within_results' => 'true', '_search' => $request];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('HEADER SUBJECT original', $rc->user->prefs['advanced_search']['Large refinement']['base_query'], 'saving a large refinement stores only the original semantic parent');
+    same(false, isset($rc->user->prefs['advanced_search']['Large refinement']['uids']), 'saved refinements never persist UID snapshots');
+
+    [$plugin, $rc] = plugin();
+    $multi = new TestResult(['INBOX', 'Archive', 'Trash'], 0, true);
+    $multi->sets = [new TestResult('INBOX', 1100), new TestResult('Archive', 1), new TestResult('Trash', 0)];
+    $multi->sets[0]->uids = $large;
+    $multi->sets[1]->uids = '9';
+    $_SESSION = ['search_request' => 'native-multi-large', 'search' => ['HEADER SUBJECT original', $multi, 'UTF-8', 'date', false], 'search_scope' => 'all', 'mbox' => 'INBOX'];
+    $rc->storage->folders = ['INBOX', 'Archive', 'Trash'];
+    $fresh = new TestResult(['INBOX', 'Archive'], 0, true);
+    $fresh->sets = [new TestResult('INBOX', 1101), new TestResult('Archive', 1)];
+    $fresh->sets[0]->uids = $large . ',2202';
+    $fresh->sets[1]->uids = '9';
+    $rc->storage->result = $fresh;
+    $_POST = ['search' => [part('SUBJECT', 'new')], 'folder' => 'all', 'within_results' => 'true', '_search' => 'native-multi-large'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same(['Archive', 'INBOX'], $rc->storage->imap_calls[0][0], 'mixed large refinement retains only nonempty prior folders');
+    same(['Archive' => 'UID 9 (HEADER SUBJECT original) (HEADER SUBJECT new)', 'INBOX' => '(HEADER SUBJECT original) (HEADER SUBJECT new)'], $rc->storage->imap_calls[0][1], 'mixed folders keep small UID commands and bound oversized ones');
+    $result = $rc->storage->get_search_set()[1];
+    same(1101, $result->count_messages(), 'multifolder aggregate count is rebuilt after exact filtering');
+    same(false, in_array('2202-INBOX', $result->get(), true), 'multifolder aggregate does not expose new mail');
+    same(true, in_array('9-Archive', $result->get(), true), 'multifolder aggregate retains the small folder result');
+
+    [$plugin, $rc] = plugin();
+    $thread = new TestThreadResult('INBOX', [1 => [2 => [4 => []]], 6 => []]);
+    $filtered = instance_call($plugin, 'filter_refinement_set', $thread, $large);
+    same('* THREAD (2 (4))(6)', $filtered->raw, 'thread filtering promotes matching children without keeping excluded roots');
+    same([1, 2, 4, 6], array_map('intval', $thread->get()), 'thread filtering does not mutate the original result');
+
+    [$plugin, $rc] = plugin();
+    $raw = new class {
+        public function get_parameters($key) { return $key === 'MAILBOX' ? 'INBOX' : null; }
+        public function get() { return [3, 1, 2]; }
+        public function count_messages() { return 3; }
+    };
+    same(['INBOX' => '1:3'], instance_call($plugin, 'result_uids', $raw, 'INBOX'), 'raw native UIDs are supported when compressed data is unavailable');
+    $unknown = new class {
+        public function get_parameters($key) { return $key === 'MAILBOX' ? 'INBOX' : null; }
+        public function count_messages() { return 3; }
+    };
+    $_SESSION = ['search_request' => 'native-unknown', 'search' => ['HEADER SUBJECT original', $unknown, 'UTF-8', 'date', false], 'search_scope' => 'base', 'mbox' => 'INBOX'];
+    $_POST = ['search' => [part('SUBJECT', 'new')], 'within_results' => 'true', '_search' => 'native-unknown'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same('refinement_unavailable', $rc->output->messages[0][0], 'unavailable UID data fails explicitly instead of rerunning semantics');
+    same([], $rc->storage->imap_calls, 'unavailable UID data never reaches IMAP');
+    same($unknown, $_SESSION['search'][1], 'failed refinement preserves the prior native result');
+
+    [$plugin, $rc] = plugin();
+    $_SESSION = ['sort_col' => 'subject', 'sort_order' => 'ASC', 'search_request' => 'native-multi-sort'];
+    $multi = new TestResult(['INBOX', 'Archive'], 0, true);
+    $multi->sets = [new TestResult('INBOX', 1001), new TestResult('Archive', 1)];
+    $multi->sets[1]->uids = '5';
+    $multi->set_message_index(array_map(static function ($uid) { return (object) ['uid' => $uid, 'folder' => 'INBOX']; }, range(1, 1000)), 'subject', 'ASC');
+    $rc->storage->set_search_set(['HEADER SUBJECT x', $multi, 'UTF-8', 'subject', false]);
+    $args = $plugin->messages_list(['cols' => ['subject'], 'messages' => []]);
+    same(50, count($args['messages']), 'large native multifolder sorting replaces the truncated page');
+    same(1002, count($multi->get()), 'large multifolder sorting retains every folder UID for serialization');
+    same(true, in_array('1001-INBOX', $multi->get(), true), 'large multifolder sorting retains UIDs beyond native 1000 per folder');
+    same([500, 500, 1, 1], array_map(static function ($call) { return count($call[1]); }, $rc->storage->fetch_calls), 'large multifolder header fetches are bounded');
 
     [$plugin, $rc] = plugin();
     $rc->user->prefs['advanced_search'] = [

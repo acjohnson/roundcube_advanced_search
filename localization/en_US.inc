@@ -102,3 +102,4 @@
     $labels['searchnameexists'] = 'A saved search with that name already exists.';
     $labels['renamed_search'] = 'has been renamed';
     $labels['refinement_saved'] = 'Includes the previous search.';
+    $labels['refinement_unavailable'] = 'The previous results could not be safely narrowed. Run a new search and try again.';

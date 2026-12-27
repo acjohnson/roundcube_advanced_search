@@ -17,6 +17,14 @@ function inspect(python, port) {
     return JSON.parse(result.stdout);
 }
 
+function bulk(python, port, command, suffix) {
+    const args = [path.join(liveDir, 'fixture.py'), command, '--port', String(port)];
+    if (suffix) args.push('--suffix', suffix);
+    const result = spawnSync(python, args, { encoding: 'utf8', timeout: 180000 });
+    if (result.status !== 0) throw new Error(`Bulk fixture ${command} failed: ${result.stderr || result.error}`);
+    return JSON.parse(result.stdout);
+}
+
 async function waitFor(check, message, timeout = 12000) {
     const end = Date.now() + timeout;
     while (Date.now() < end) {
@@ -942,7 +950,7 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
                 source: await row.locator('td').nth(3).locator('a').getAttribute('href'),
             };
             assert.deepEqual(report.aboutVersion, {
-                name: 'advanced_search', version: `3.7.1+${fixtureRevision.slice(0, 7)}`,
+                name: 'advanced_search', version: `3.7.2+${fixtureRevision.slice(0, 7)}`,
                 source: 'https://github.com/acjohnson/roundcube_advanced_search',
             });
             await shot('about-version');
@@ -991,6 +999,102 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await shot('mobile');
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
             assert.equal(await page.locator('#adsearch-popup').isVisible(), false);
+        });
+
+        await step('large sparse snapshots stay exact across native, chained and multifolder pagination', async () => {
+            await page.setViewportSize({ width: 1440, height: 950 });
+            const seeded = bulk(python, imapPort, 'bulk-seed');
+            assert.equal(seeded.count, 1100);
+            const initial = bulk(python, imapPort, 'bulk-inspect');
+            assert.equal(initial.Bulk.length, 1100);
+            assert.ok(initial.Bulk.join(',').length > 4000, 'fixture must exceed the bounded UID query');
+            await page.goto(base + '/?_task=mail&_mbox=Bulk', { waitUntil: 'networkidle' });
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1 }));
+            const nativeResponse = page.waitForResponse(response => {
+                const url = new URL(response.url());
+                return url.searchParams.get('_action') === 'search' && url.searchParams.get('_q') === 'bulkparent';
+            });
+            await page.locator('#mailsearchform').fill('bulkparent');
+            await page.locator('#mailsearchform').press('Enter');
+            assert.equal((await nativeResponse).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1100 && document.querySelectorAll('#messagelist tr.message').length === 10, null, { timeout: 60000 });
+            const nativeToken = (await env()).search;
+            const late = bulk(python, imapPort, 'bulk-append', 'late');
+            assert.equal(late.uids.length, 1);
+
+            async function within(value, count, rowsCount = Math.min(count, 10)) {
+                await page.locator('.advanced-search-within').first().click();
+                await page.locator('#adsearch-popup').waitFor({ state: 'visible' });
+                await page.locator('#adsearch-popup select[name=filter]').first().selectOption('SUBJECT');
+                await page.locator('#adsearch-popup input[name=filter-val]').first().fill(value);
+                const response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST', { timeout: 60000 });
+                await page.locator('#adsearch-popup input[name=search]').first().click();
+                const result = await response;
+                assert.equal(result.status(), 200);
+                const payload = new URLSearchParams(result.request().postData());
+                assert.equal(payload.get('within_results'), 'true');
+                await page.waitForFunction(({ count, rows }) => !rcmail.busy && !rcmail.env.advanced_search_incomplete && rcmail.env.messagecount === count && document.querySelectorAll('#messagelist tr.message').length === rows, { count, rows: rowsCount }, { timeout: 60000 });
+                return { token: (await env()).search, payload };
+            }
+
+            const broad = await within('bulkparent', 1100);
+            assert.equal(broad.payload.get('_search'), nativeToken);
+            assert.ok(!(await rows()).some(row => row.subject === 'Bulkparent late'));
+            await openDialog();
+            await page.locator('#save_the_search').click();
+            await page.locator('.advanced-search-save input').fill('Bulk refinement');
+            await page.locator('.saveTheSearch .ui-dialog-buttonpane button').first().click();
+            await page.waitForFunction(() => [...document.querySelectorAll('#select_saved_search option')].some(option => option.value === 'Bulk refinement'));
+            const chained = await within('0001', 1);
+            assert.equal(chained.payload.get('_search'), broad.token);
+            assert.deepEqual((await rows()).map(row => row.subject), ['Bulkparent 0001']);
+
+            await openDialog();
+            await page.locator('#adsearch-popup input[name=reset]').click();
+            await page.locator('#select_saved_search').selectOption('Bulk refinement');
+            await page.waitForFunction(() => document.querySelector('#adsearch-popup input[name=filter-val]').value === 'bulkparent');
+            const savedResponse = page.waitForResponse(response => response.url().includes('_action=plugin.run_saved_search') && response.request().method() === 'POST', { timeout: 60000 });
+            await page.locator('.saved-search-run').click();
+            assert.equal((await savedResponse).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1101 && document.querySelectorAll('#messagelist tr.message').length === 10, null, { timeout: 60000 });
+
+            await openDialog();
+            await page.locator('#adsearch-popup input[name=reset]').click();
+            await page.locator('#adsearch-popup [name=folder]').selectOption('Bulk');
+            await page.locator('#adsearch-popup [name=multiple_folders]').evaluate(element => { element.checked = true; element.dispatchEvent(new Event('change', { bubbles: true })); });
+            await page.locator('#adsearch-popup [name="folders[]"]').selectOption(['Bulk', 'Bulk Archive']);
+            await page.locator('#adsearch-popup select[name=filter]').first().selectOption('SUBJECT');
+            await page.locator('#adsearch-popup input[name=filter-val]').first().fill('bulkparent');
+            const multiResponse = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST', { timeout: 60000 });
+            await page.locator('#adsearch-popup input[name=search]').first().click();
+            assert.equal((await multiResponse).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1102 && rcmail.env.multifolder_listing && document.querySelectorAll('#messagelist tr.message').length === 10, null, { timeout: 60000 });
+            await page.locator('#listmenulink').click();
+            await page.locator('#listoptions-sortcol-clone').selectOption('subject');
+            await page.locator('#listoptions-sortord-clone').selectOption('ASC');
+            await page.locator('.ui-dialog-buttonset button.mainaction').click();
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.sort_col === 'subject' && rcmail.env.sort_order === 'ASC' && document.querySelectorAll('#messagelist tr.message').length === 10, null, { timeout: 60000 });
+            const multiToken = (await env()).search;
+            const second = bulk(python, imapPort, 'bulk-append', 'second');
+            assert.equal(second.uids.length, 1);
+            const multiRefined = await within('bulkparent', 1102);
+            assert.equal(multiRefined.payload.get('_search'), multiToken);
+            const refresh = page.waitForResponse(response => new URL(response.url()).searchParams.get('_action') === 'list' && new URL(response.url()).searchParams.get('_refresh') === '1', { timeout: 60000 });
+            await page.evaluate(() => rcmail.list_mailbox(rcmail.env.mailbox, 1, null, { _search: rcmail.env.search_request, _refresh: 1 }, true));
+            assert.equal((await refresh).status(), 200);
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1102 && document.querySelectorAll('#messagelist tr.message').length === 10, null, { timeout: 60000 });
+            await page.locator('a.lastpage').click();
+            await page.waitForFunction(() => !rcmail.busy && rcmail.env.current_page === 111 && document.querySelectorAll('#messagelist tr.message').length === 2, null, { timeout: 60000 });
+            assert.deepEqual((await rows()).map(row => row.subject), ['Bulkparent archive', 'Bulkparent late']);
+            assert.ok(!(await rows()).some(row => row.subject === 'Bulkparent second'));
+            const log = path.join(runtime, 'run', 'roundcube', 'logs', 'imap.log');
+            const commands = await waitFor(() => {
+                if (!fs.existsSync(log)) return false;
+                const lines = fs.readFileSync(log, 'utf8').split('\n').filter(line => /C: A\d+ (?:UID )?(?:SEARCH|SORT) .*bulkparent.*bulkparent/i.test(line));
+                return lines.length && lines;
+            }, 'IMAP did not log bounded large refinements');
+            assert.ok(commands.some(line => !/\bUID [0-9,:]+/i.test(line)), 'oversized folder must not send a UID list');
+            report.large = { native: 1100, nativeToken, broad: 1100, chained: 1, saved: 1101, multifolder: 1102, lastPage: 111, late: late.uids[0], second: second.uids[0], compressedLength: initial.Bulk.join(',').length, imap: commands.slice(-6) };
         });
 
         assert.deepEqual(report.consoleErrors, [], 'browser console errors');

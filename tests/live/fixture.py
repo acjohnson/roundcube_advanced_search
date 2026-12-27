@@ -28,6 +28,9 @@ ACTIONS = {
     'Action delete probe': 'action-delete',
     'Action reply probe': 'action-reply',
 }
+BULK_FOLDER = 'Bulk'
+BULK_ARCHIVE = 'Bulk Archive'
+BULK_COUNT = 1100
 
 
 def mailbox(name):
@@ -103,6 +106,47 @@ def seed(client):
     print('Seeded 26 search messages, 3 native-action messages, 8 subject/sender probes, 2 feature probes, 5 scope probes and the folder-name probe.')
 
 
+def bulk_seed(client):
+    for folder in [BULK_FOLDER, BULK_ARCHIVE]:
+        status, response = client.create(mailbox(folder))
+        if status != 'OK':
+            raise RuntimeError(f'Could not create {folder!r}: {response!r}')
+        status, response = client.subscribe(mailbox(folder))
+        if status != 'OK':
+            raise RuntimeError(f'Could not subscribe to {folder!r}: {response!r}')
+    base = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
+    for index in range(1, BULK_COUNT + 1):
+        append(client, BULK_FOLDER, f'Bulk filler {index:04d}', f'bulk-filler-{index}', index, date=base + datetime.timedelta(minutes=index))
+        append(client, BULK_FOLDER, f'Bulkparent {index:04d}', f'bulk-parent-{index}', index, date=base + datetime.timedelta(minutes=index))
+    append(client, BULK_ARCHIVE, 'Bulkparent archive', 'bulk-archive', date=base)
+    print(json.dumps({'count': BULK_COUNT, 'folders': [BULK_FOLDER, BULK_ARCHIVE]}))
+
+
+def bulk_append(client, suffix):
+    subject = f'Bulkparent {suffix}'
+    append(client, BULK_FOLDER, subject, f'bulk-{suffix}', date=datetime.datetime.now(datetime.timezone.utc))
+    status, data = client.select(mailbox(BULK_FOLDER), readonly=True)
+    if status != 'OK':
+        raise RuntimeError(f'Could not select {BULK_FOLDER!r}')
+    status, data = client.uid('search', None, 'SUBJECT', f'"{subject}"')
+    if status != 'OK':
+        raise RuntimeError(f'Could not search {subject!r}: {data!r}')
+    print(json.dumps({'subject': subject, 'uids': [uid.decode() for uid in data[0].split()]}))
+
+
+def bulk_inspect(client):
+    result = {}
+    for folder in [BULK_FOLDER, BULK_ARCHIVE]:
+        status, _ = client.select(mailbox(folder), readonly=True)
+        if status != 'OK':
+            raise RuntimeError(f'Could not select {folder!r}')
+        status, data = client.uid('search', None, 'SUBJECT', 'bulkparent')
+        if status != 'OK':
+            raise RuntimeError(f'Could not search {folder!r}: {data!r}')
+        result[folder] = [uid.decode() for uid in data[0].split()]
+    print(json.dumps(result))
+
+
 def inspect(client):
     result = {}
     for folder in [*FOLDERS, MALICIOUS_FOLDER]:
@@ -138,13 +182,20 @@ def inspect(client):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['seed', 'inspect'])
+    parser.add_argument('command', choices=['seed', 'inspect', 'bulk-seed', 'bulk-append', 'bulk-inspect'])
     parser.add_argument('--port', type=int, required=True)
+    parser.add_argument('--suffix', default='late')
     args = parser.parse_args()
     client = connect(args.port)
     try:
         if args.command == 'seed':
             seed(client)
+        elif args.command == 'bulk-seed':
+            bulk_seed(client)
+        elif args.command == 'bulk-append':
+            bulk_append(client, args.suffix)
+        elif args.command == 'bulk-inspect':
+            bulk_inspect(client)
         else:
             inspect(client)
     finally:

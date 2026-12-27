@@ -80,3 +80,14 @@ test('plugin docblocks use the fork URL without dropping original authors', () =
         assert.ok(source.includes('@author  Gene Hawkins'), file);
     }
 });
+
+test('release version matches PHP, JavaScript, README and changelog', () => {
+    const php = fs.readFileSync(path.join(root, 'advanced_search.php'), 'utf8');
+    const js = fs.readFileSync(path.join(root, 'advanced_search.js'), 'utf8');
+    const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+    const version = php.match(/const PLUGIN_VERSION = '([^']+)'/)[1];
+    assert.ok(php.includes(`@version ${version}`));
+    assert.ok(js.includes(`@version ${version}`));
+    assert.ok(readme.includes(`current source version is \`${version}\``));
+    assert.ok(changelog.includes(`## [${version}] - `));
+});
