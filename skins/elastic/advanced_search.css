@@ -11,75 +11,178 @@
 .advanced_search_dialog .saved_searches {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: .35rem;
+    align-items: flex-end;
+    gap: .65rem 1rem;
     margin: 0 0 .75rem;
+    padding-bottom: .85rem;
+    border-bottom: 1px solid rgba(127, 127, 127, .3);
 }
 
-.advanced_search_dialog .saved_searches label {
+.advanced_search_dialog .saved-search-field {
+    display: grid;
+    flex: 1 1 15rem;
+    gap: .25rem;
+    min-width: 0;
+}
+
+.advanced_search_dialog .saved-search-field label {
+    margin: 0;
+    font-weight: 600;
+}
+
+.advanced_search_dialog .saved-search-field select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.advanced_search_dialog .saved-search-actions {
     display: flex;
+    flex: 0 1 auto;
     flex-wrap: wrap;
     align-items: center;
-    gap: .5rem;
-    margin: 0;
-}
-
-.advanced_search_dialog .saved_searches select {
-    min-width: 12rem;
-    max-width: 100%;
+    gap: .35rem;
 }
 
 #adsearch-popup .adv-search-table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: separate;
-    border-spacing: 0 .35rem;
+    border-spacing: 0;
 }
 
 #adsearch-popup .adv-search-table td {
-    padding: .2rem .25rem;
-    vertical-align: middle;
-}
-
-#adsearch-popup .adv-search-top-action,
-#adsearch-popup .adv-search-bottom-action {
-    width: 1%;
-    white-space: nowrap;
-}
-
-#adsearch-popup .adv-search-table .adv-search-and-or {
-    width: 4.5rem;
-    white-space: nowrap;
+    padding: .3rem .25rem;
     vertical-align: top;
 }
 
+#adsearch-popup .adv-search-operator-column {
+    width: 5rem;
+}
+
+#adsearch-popup .adv-search-table .adv-search-and-or,
+#adsearch-popup .adv-search-bottom-action {
+    width: 5rem;
+    white-space: nowrap;
+}
+
 #adsearch-popup .adv-search-and-or select {
-    margin: .15rem 0;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
 }
 
 #adsearch-popup .adv-search-folder-options,
 #adsearch-popup .adv-search-fields,
 #adsearch-popup .adv-search-secondary-actions {
-    width: 100%;
+    min-width: 0;
 }
 
-#adsearch-popup .adv-search-folder-options > *,
-#adsearch-popup .adv-search-fields > * {
-    margin: .15rem .25rem .15rem 0;
+#adsearch-popup .adv-search-folder-layout {
+    display: flex;
+    flex-direction: column;
+    gap: .6rem;
+}
+
+#adsearch-popup .adv-search-folder-main,
+#adsearch-popup .adv-search-folder-primary,
+#adsearch-popup .adv-search-folder-switches,
+#adsearch-popup .adv-search-folder-exclusions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+
+#adsearch-popup .adv-search-folder-primary {
+    display: grid;
+    grid-template-columns: 4.75rem 11.5rem;
+    flex: 0 1 auto;
+    gap: .25rem;
+    min-width: 0;
+}
+
+#adsearch-popup .adv-search-folder-primary label {
+    flex: 0 0 4.75rem;
+    font-weight: 600;
+}
+
+#adsearch-popup .adv-search-folder-switches,
+#adsearch-popup .adv-search-folder-exclusions {
+    gap: .35rem 1rem;
+}
+
+#adsearch-popup .adv-search-folder-exclusions {
+    margin-left: 5rem;
 }
 
 #adsearch-popup .adv-search-folder-options label,
-#adsearch-popup .adv-search-fields label {
+#adsearch-popup .adv-search-fields label,
+#adsearch-popup .adv-search-group-header label {
     display: inline-flex;
     align-items: center;
-    gap: .25rem;
-    margin-bottom: 0;
+    gap: .35rem;
+    margin: 0;
     white-space: nowrap;
 }
 
+#adsearch-popup .adv-search-criteria-heading td {
+    padding-top: .75rem;
+    padding-bottom: .35rem;
+    border-top: 1px solid rgba(127, 127, 127, .3);
+}
+
+#adsearch-popup .adv-search-where {
+    font-weight: 600;
+}
+
+#adsearch-popup .adv-search-field-layout,
+#adsearch-popup .adv-search-field-main,
+#adsearch-popup .adv-search-field-tools,
+#adsearch-popup .adv-search-field-options,
+#adsearch-popup .adv-search-field-actions {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem .75rem;
+    min-width: 0;
+}
+
+#adsearch-popup .adv-search-field-layout,
+#adsearch-popup .adv-search-field-main,
+#adsearch-popup .adv-search-field-tools {
+    flex-wrap: wrap;
+}
+
+#adsearch-popup .adv-search-field-main {
+    flex: 1 1 21rem;
+    gap: .5rem;
+}
+
+#adsearch-popup .adv-search-field-tools {
+    flex: 0 1 auto;
+    align-items: center;
+}
+
+#adsearch-popup .adv-search-field-options,
+#adsearch-popup .adv-search-field-actions {
+    flex: 0 0 auto;
+    align-items: center;
+    min-height: 2.25rem;
+}
+
+#adsearch-popup .adv-search-field-options {
+    gap: .75rem;
+}
+
+#adsearch-popup .adv-search-field-actions {
+    gap: .35rem;
+}
+
 #adsearch-popup input[name="filter-val"] {
-    display: inline-block;
+    display: block;
+    flex: 1 1 10rem;
     min-width: 8rem;
-    width: 13rem;
+    width: auto;
     max-width: 100%;
     --advanced-search-autofill-background: #fff;
     --advanced-search-autofill-color: #2c363a;
@@ -130,31 +233,53 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
     max-width: 100%;
 }
 
-#adsearch-popup .adv-search-secondary-actions input,
-#adsearch-popup .adv-search-secondary-actions button {
-    margin: .15rem .25rem .15rem 0;
+#adsearch-popup select[name="folder"] {
+    width: 11.5rem;
+}
+
+#adsearch-popup select[name="filter"] {
+    flex: 0 1 11.5rem;
+    width: 11.5rem;
+}
+
+#adsearch-popup .adv-search-actions td {
+    padding-top: .8rem;
+    padding-bottom: .2rem;
+    border-top: 1px solid rgba(127, 127, 127, .3);
+}
+
+#adsearch-popup .adv-search-action-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
 }
 
 #adsearch-popup .adv-search-folder-list {
-    display: inline-flex;
+    display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
-    gap: .25rem;
+    gap: .35rem .5rem;
+    margin-left: 5rem;
 }
 
 #adsearch-popup .adv-search-folder-list select {
+    width: 16rem;
     min-width: 12rem;
     max-width: 100%;
 }
 
 #adsearch-popup .adv-search-date-options {
-    display: inline-flex;
+    display: flex;
+    flex: 1 1 100%;
     flex-wrap: wrap;
-    gap: .25rem;
+    gap: .35rem .5rem;
     align-items: center;
 }
 
 #adsearch-popup .adv-search-date-options select,
 #adsearch-popup .adv-search-date-options input {
+    flex: 1 1 7rem;
     width: auto;
     min-width: 7rem;
     max-width: 100%;
@@ -163,18 +288,37 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
 #adsearch-popup .adv-search-group-box {
     border: 1px solid rgba(127, 127, 127, .4);
     border-radius: .3rem;
-    padding: .35rem;
+    padding: .6rem;
     margin: .2rem 0;
+}
+
+#adsearch-popup .adv-search-group-header,
+#adsearch-popup .adv-search-group-options,
+#adsearch-popup .adv-search-group-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem .75rem;
+}
+
+#adsearch-popup .adv-search-group-header {
+    justify-content: space-between;
+    margin-bottom: .35rem;
 }
 
 #adsearch-popup .adv-search-group-title {
     font-weight: 600;
 }
 
+#adsearch-popup .adv-search-group-actions {
+    gap: .35rem;
+}
+
 #adsearch-popup .adv-search-group-table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: separate;
-    border-spacing: 0 .2rem;
+    border-spacing: 0;
 }
 
 #adsearch-popup .adv-search-group-table .adv-search-and-or {
@@ -188,12 +332,17 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
     overflow-wrap: anywhere;
 }
 
+#adsearch-popup .adv-search-preview {
+    padding-top: .6rem;
+    border-top: 1px solid rgba(127, 127, 127, .3);
+}
+
 #adsearch-popup .adv-search-refinement {
     font-weight: 600;
 }
 
-#adsearch-popup .adv-search-refining .adv-search-folder-options > :not(.adv-search-where) {
-    display: none !important;
+#adsearch-popup .adv-search-refining .adv-search-folder {
+    display: none;
 }
 
 #messagelist-header .toolbar a.advanced-search-within {
@@ -216,6 +365,7 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
 #adsearch-popup .adv-search-native-fields {
     margin: .75rem .25rem 0;
     font-size: .875rem;
+    line-height: 1.5;
 }
 
 #adsearch-popup .adv-search-native-fields {
@@ -265,6 +415,11 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
         overflow-x: hidden;
     }
 
+    .advanced_search_dialog .saved-search-field {
+        flex-basis: 100%;
+        max-width: none;
+    }
+
     #adsearch-popup .adv-search-table,
     #adsearch-popup .adv-search-table tbody,
     #adsearch-popup .adv-search-table tr,
@@ -273,30 +428,90 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
         width: 100%;
     }
 
+    #adsearch-popup .adv-search-table colgroup {
+        display: none;
+    }
+
     #adsearch-popup .adv-search-table tr {
-        margin-bottom: .5rem;
+        margin-bottom: .35rem;
     }
 
-    #adsearch-popup .adv-search-table .adv-search-top-action {
+    #adsearch-popup .adv-search-table .adv-search-and-or {
+        width: 4.5rem;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-and-or:empty {
         display: none;
     }
 
-    #adsearch-popup .adv-search-and-or:empty {
-        display: none;
+    #adsearch-popup .adv-search-table .adv-search-folder {
+        margin-bottom: .75rem;
     }
 
-    #adsearch-popup .adv-search-fields > * {
-        display: inline-block;
-        margin-right: .5rem;
+    #adsearch-popup .adv-search-folder-primary {
+        grid-template-columns: auto minmax(0, 1fr);
+        width: 100%;
     }
 
-    #adsearch-popup input[name="filter-val"],
-    #adsearch-popup select[name="folder"],
-    #adsearch-popup select[name="filter"],
+    #adsearch-popup .adv-search-folder-primary label {
+        flex-basis: auto;
+    }
+
+    #adsearch-popup .adv-search-folder-primary select {
+        width: 100%;
+    }
+
+    #adsearch-popup .adv-search-folder-exclusions,
+    #adsearch-popup .adv-search-folder-list {
+        margin-left: 0;
+    }
+
+    #adsearch-popup .adv-search-field-main,
+    #adsearch-popup .adv-search-field-tools {
+        flex-basis: 100%;
+    }
+
+    #adsearch-popup .adv-search-field-tools {
+        justify-content: space-between;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: .4rem;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-actions td {
+        padding-top: .6rem;
+        border: 0;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-actions .adv-search-bottom-action {
+        flex: 0 0 auto;
+        width: auto;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-actions .adv-search-secondary-actions {
+        flex: 1 1 14rem;
+        width: auto;
+    }
+
+    #adsearch-popup .adv-search-table .adv-search-actions {
+        border-top: 1px solid rgba(127, 127, 127, .3);
+    }
+
+    #adsearch-popup .adv-search-field-main select[name="filter"],
+    #adsearch-popup .adv-search-field-main input[name="filter-val"],
     #adsearch-popup .adv-search-folder-list select,
     #adsearch-popup .adv-search-date-options select,
     #adsearch-popup .adv-search-date-options input {
         width: 100%;
+    }
+
+    #adsearch-popup .adv-search-field-main select[name="filter"],
+    #adsearch-popup .adv-search-field-main input[name="filter-val"] {
+        flex-basis: 100%;
     }
 
     #messagelist-header .toolbar a.advanced-search-within .inner {
@@ -317,5 +532,14 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
 
     .advanced_search_dialog.ui-dialog .ui-dialog-titlebar-close {
         display: block !important;
+    }
+
+    .advanced_search_dialog .saved-search-actions {
+        width: 100%;
+    }
+
+    .advanced_search_dialog .saved-search-actions button {
+        flex: 1 1 calc(50% - .35rem);
+        white-space: nowrap;
     }
 }

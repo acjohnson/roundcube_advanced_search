@@ -19,6 +19,7 @@ All notable changes to `advanced_search` should be documented in this file.
 - Add Search within results for native and Advanced Search results, with repeatable narrowing, exact UID intersection when available and saved refinements that remain reusable.
 - Add native attachment-presence criteria, inclusive received/sent date ranges and rolling/calendar presets, multifolder selection and Trash/Spam exclusions; preserve per-folder quick-search fields.
 - Add nested criteria groups, group/criterion exclusion and a live criteria preview; improve saved searches with Run, Favorite, Rename and explicit Overwrite.
+- Refactor the Advanced Search form into aligned scope, criteria and action areas in Elastic and Larry; remove the duplicate Search button and keep saved controls and criterion tools usable on mobile.
 
 ## [2.1.7] - 2026-04-11
 

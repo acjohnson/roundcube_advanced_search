@@ -58,6 +58,7 @@ Download the [fork's default-branch archive](https://github.com/acjohnson/roundc
 * Use **Search within results** from the message-list toolbar or the Advanced Search dialog to narrow a native quick search or an Advanced Search without re-entering its criteria. It can be repeated to narrow further; **New search** or **Reset search** starts fresh. Refinement keeps the original folder scope and, when available, intersects the exact result message UIDs. Saved refinements retain the original search criteria rather than message UIDs so they can be rerun, edited or copied later.
 * Use **Add group** to combine nested criteria with parentheses, and **Not** or **Exclude** to negate or temporarily omit a criterion or group. The live **Criteria preview** shows how the active criteria will be combined. Groups are limited to five nested levels and 100 criteria per search.
 * Saved searches support **Run**, **Favorite**, **Rename**, and **Overwrite**. Favorites appear first; **Save this search** creates a new name, while **Overwrite** explicitly replaces the selected saved search. Saved searches retain folder selection, exclusions, groups and date presets.
+* The Advanced Search dialog groups folder scope, criteria and actions; it has one **Search** button and adapts to narrow screens. **Not** and **Exclude** stay together beside the criterion value and controls; opening the dialog focuses the first value when it can accept text.
 * Folder headers and the folder column can be enabled independently in Settings → Advanced Search.
 
 ## Credits and upstream donations

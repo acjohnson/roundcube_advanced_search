@@ -192,17 +192,47 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             report.login = { url: page.url(), rows: (await rows()).length, token: await page.evaluate(() => !!rcmail.env.request_token) };
             assert.equal(report.login.token, true);
             await openDialog();
-            const dialog = await page.locator('.advanced_search_dialog').evaluate(element => ({
-                x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y,
-                width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height,
-                styled: element.querySelector('input[name=search]').classList.contains('btn'),
-            }));
+            const dialog = await page.locator('.advanced_search_dialog').evaluate(element => {
+                const rect = selector => {
+                    const bounds = element.querySelector(selector).getBoundingClientRect();
+                    return { x: bounds.x, y: bounds.y, right: bounds.right, bottom: bounds.bottom, width: bounds.width };
+                };
+                return {
+                    x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y,
+                    width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height,
+                    styled: element.querySelector('input[name=search]').classList.contains('btn'),
+                    focusedValue: document.activeElement === element.querySelector('input[name=filter-val]'),
+                    searchCount: element.querySelectorAll('input[name=search]').length,
+                    topAction: !!element.querySelector('.adv-search-top-action'),
+                    saved: rect('.saved_searches'), savedField: rect('.saved-search-field'), savedActions: rect('.saved-search-actions'),
+                    folder: rect('select[name=folder]'), field: rect('select[name=filter]'), value: rect('input[name=filter-val]'),
+                    where: rect('.adv-search-where'), exclusions: rect('.adv-search-folder-exclusions'),
+                    not: rect('[name=not]'), exclude: rect('[name=filter-exclude]'), add: rect('button[name=add]'),
+                    search: rect('input[name=search]'),
+                };
+            });
             const folders = await page.locator('#adsearch-popup select[name=folder] option').evaluateAll(elements => elements.map(element => [element.value, element.text]));
             report.dialog = { ...dialog, folders };
             assert.equal(dialog.styled, true);
+            assert.equal(dialog.focusedValue, true);
+            assert.equal(dialog.searchCount, 1);
+            assert.equal(dialog.topAction, false);
             assert.ok(dialog.y >= 0 && dialog.y + dialog.height <= 950);
             assert.ok(folders.some(([value]) => value === 'Archive'));
+            assert.ok(Math.abs(dialog.folder.x - dialog.field.x) <= 2, 'folder and field selectors should align');
+            assert.ok(dialog.saved.bottom <= dialog.folder.y && dialog.savedField.right <= dialog.savedActions.x, 'saved controls should precede and not overlap the form');
+            assert.ok(dialog.exclusions.bottom <= dialog.where.y && dialog.where.bottom <= dialog.field.y, 'Where should start its own criteria section');
+            assert.ok(dialog.field.right <= dialog.value.x && dialog.value.right <= dialog.not.x, 'Not should follow, not interrupt, the field/value pair');
+            assert.ok(Math.abs(dialog.not.y - dialog.exclude.y) <= 2 && dialog.not.right <= dialog.exclude.x, 'criterion options should align');
+            assert.ok(dialog.exclude.right <= dialog.add.x && dialog.add.bottom <= dialog.search.y, 'Add field and Search should occupy separate, orderly action areas');
             await shot('dialog');
+            const dark = await page.evaluate(() => document.documentElement.classList.contains('dark-mode'));
+            try {
+                await page.evaluate(() => document.documentElement.classList.add('dark-mode'));
+                await shot('dialog-dark');
+            } finally {
+                await page.evaluate(value => document.documentElement.classList.toggle('dark-mode', value), dark);
+            }
         });
 
         await step('Chrome autocomplete preserves Elastic search input colors', async () => {
@@ -505,6 +535,8 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.locator('#select_saved_search').selectOption('eBay refinement');
             await page.waitForFunction(() => document.querySelector('#adsearch-popup input[name=filter-val]').value === 'confirmation');
             assert.match(await page.locator('#adsearch-popup .adv-search-refinement').innerText(), /Includes the previous search/);
+            assert.equal(await page.locator('#adsearch-popup .adv-search-folder').isVisible(), false);
+            await shot('refinement-dialog');
             await page.locator('.saved-search-run').click();
             await page.waitForFunction(() => !rcmail.busy && rcmail.env.messagecount === 1 && document.querySelector('#messagelist tr.message td.subject')?.innerText.includes('eBay: order confirmation'));
             await openDialog();
@@ -595,6 +627,13 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await page.locator('#adsearch-popup [name=folder]').selectOption('INBOX');
             await page.locator('#adsearch-popup [name=multiple_folders]').evaluate(element => { element.checked = true; element.dispatchEvent(new Event('change', { bubbles: true })); });
             await page.locator('#adsearch-popup [name="folders[]"]').selectOption(['INBOX', 'Archive']);
+            const scope = await page.locator('.advanced_search_dialog').evaluate(element => {
+                const list = element.querySelector('[name="folders[]"]').getBoundingClientRect();
+                const exclusions = element.querySelector('.adv-search-folder-exclusions').getBoundingClientRect();
+                return { visible: list.width > 0 && list.height > 0, separate: list.bottom <= exclusions.y, scroll: element.scrollWidth, width: element.getBoundingClientRect().width };
+            });
+            assert.ok(scope.visible && scope.separate && scope.scroll <= scope.width + 1, 'expanded folder selection should not overlap exclusions or overflow');
+            await shot('multifolder-dialog');
             response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
             await page.locator('#adsearch-popup input[name=search]').first().click();
             const selected = await response;
@@ -625,6 +664,13 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await second.locator('[name=filter-val]').fill('plain');
             await second.locator('[name=method]').selectOption('or');
             assert.match(await page.locator('#adsearch-popup .adv-search-preview').innerText(), /Feature.*And.*\(.*attachment.*Or.*plain/i);
+            const groupLayout = await page.locator('.advanced_search_dialog').evaluate(element => {
+                const box = element.querySelector('.adv-search-group-box').getBoundingClientRect();
+                const controls = element.querySelector('.adv-search-group-header').getBoundingClientRect();
+                return { contained: controls.left >= box.left && controls.right <= box.right, scroll: element.scrollWidth, width: element.getBoundingClientRect().width };
+            });
+            assert.ok(groupLayout.contained && groupLayout.scroll <= groupLayout.width + 1, 'group controls should stay inside the dialog');
+            await shot('group-dialog');
             const response = page.waitForResponse(response => response.url().includes('_action=plugin.trigger_search') && response.request().method() === 'POST');
             await page.locator('#adsearch-popup input[name=search]').first().click();
             assert.equal((await response).status(), 200);
@@ -916,17 +962,32 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
                 const input = element.querySelector('input[name=filter-val]');
                 const rect = element.getBoundingClientRect();
                 const field = input.getBoundingClientRect();
+                const filter = element.querySelector('select[name=filter]').getBoundingClientRect();
+                const not = element.querySelector('[name=not]').getBoundingClientRect();
+                const exclude = element.querySelector('[name=filter-exclude]').getBoundingClientRect();
+                const add = element.querySelector('button[name=add]').getBoundingClientRect();
+                const search = element.querySelector('input[name=search]').getBoundingClientRect();
+                const save = element.querySelector('#save_the_search').getBoundingClientRect();
+                const where = element.querySelector('.adv-search-where').getBoundingClientRect();
+                const folder = element.querySelector('.adv-search-folder').getBoundingClientRect();
+                const saved = [...element.querySelectorAll('.saved-search-actions button')].map(button => button.getBoundingClientRect().y);
                 return { x: rect.x, y: rect.y, width: rect.width, scrollWidth: element.scrollWidth, viewport: innerWidth,
                     contentHeight: content.getBoundingClientRect().height, fieldVisible: field.width > 0 && field.height > 0 && field.bottom <= innerHeight,
                     fieldHit: document.elementFromPoint(field.x + 10, field.y + 10) === input,
-                    closeVisible: getComputedStyle(close).display !== 'none', topAction: getComputedStyle(element.querySelector('.adv-search-top-action')).display };
+                    closeVisible: getComputedStyle(close).display !== 'none', searchCount: element.querySelectorAll('input[name=search]').length,
+                    topAction: !!element.querySelector('.adv-search-top-action'), stacked: field.y >= filter.bottom && Math.abs(field.x - filter.x) <= 2,
+                    whereSeparate: where.y >= folder.bottom, optionsAligned: Math.abs(not.y - exclude.y) <= 2 && exclude.right <= add.x,
+                    actionsAligned: Math.abs(search.y - save.y) <= 2, savedRows: saved };
             });
             report.mobile = mobile;
             assert.equal(mobile.x, 0);
             assert.equal(mobile.y, 0);
             assert.ok(mobile.width <= 390 && mobile.scrollWidth <= mobile.width + 1);
             assert.ok(mobile.contentHeight > 400 && mobile.fieldVisible && mobile.fieldHit && mobile.closeVisible);
-            assert.equal(mobile.topAction, 'none');
+            assert.equal(mobile.searchCount, 1);
+            assert.equal(mobile.topAction, false);
+            assert.ok(mobile.stacked && mobile.whereSeparate && mobile.optionsAligned && mobile.actionsAligned, 'mobile should stack fields and keep related controls aligned');
+            assert.ok(Math.abs(mobile.savedRows[0] - mobile.savedRows[1]) <= 2 && Math.abs(mobile.savedRows[2] - mobile.savedRows[3]) <= 2 && mobile.savedRows[2] > mobile.savedRows[0], 'saved actions should use two mobile rows');
             await shot('mobile');
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
             assert.equal(await page.locator('#adsearch-popup').isVisible(), false);
