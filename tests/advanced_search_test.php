@@ -115,6 +115,7 @@ class TestResult
     public $folder;
     public $count;
     public $message_count;
+    public $uids = null;
 
     public function __construct($folder, $count = 0, $multi = false)
     {
@@ -126,6 +127,7 @@ class TestResult
     public function count() { return $this->count; }
     public function count_messages() { return $this->message_count ?? $this->count; }
     public function get_parameters($key) { return $key === 'MAILBOX' ? $this->folder : null; }
+    public function get_compressed() { return $this->uids === null ? ($this->count ? '1:' . $this->count : '') : $this->uids; }
 }
 
 class TestStorage
@@ -175,7 +177,7 @@ class TestStorage
     }
     public function list_folders_subscribed($root = '', $name = '*', $filter = null, $rights = null, $skip_sort = false)
     {
-        return $this->folders;
+        return $root === '' ? $this->folders : array_values(array_filter($this->folders, static function ($folder) use ($root) { return strpos($folder, $root) === 0; }));
     }
     public function get_hierarchy_delimiter() { return '/'; }
     public function count($folder, $mode) { return 10; }
@@ -260,9 +262,9 @@ function plugin()
     $plugin = new advanced_search();
     property($plugin, 'rc', $rc);
     property($plugin, 'config', [
-        'criteria' => array_fill_keys(['SUBJECT', 'SUBJECT_OR_FROM', 'BODY', 'HEADER FROM', 'SEEN', 'DELETED', 'SINCE', 'LARGER', 'SMALLER', 'FLAGGED'], ''),
-        'flag_criteria' => ['SEEN', 'DELETED', 'FLAGGED'],
-        'date_criteria' => ['SINCE'],
+        'criteria' => array_fill_keys(['SUBJECT', 'SUBJECT_OR_FROM', 'BODY', 'HEADER FROM', 'SEEN', 'DELETED', 'SINCE', 'ON', 'BEFORE', 'LARGER', 'SMALLER', 'FLAGGED', 'DATE_RANGE', 'SENT_DATE_RANGE', 'HAS_ATTACHMENT', 'NO_ATTACHMENT'], ''),
+        'flag_criteria' => ['SEEN', 'DELETED', 'FLAGGED', 'HAS_ATTACHMENT', 'NO_ATTACHMENT'],
+        'date_criteria' => ['SINCE', 'ON', 'BEFORE', 'DATE_RANGE', 'SENT_DATE_RANGE'],
         'size_criteria' => ['LARGER', 'SMALLER'],
         'email_criteria' => ['HEADER FROM'],
         'target_menu' => 'messagemenu',
@@ -714,8 +716,147 @@ try {
     same(['subject'], $args['cols'], 'disabled folder column is removed');
     same([], $rc->output->env['advanced_search_folders'], 'disabled folder headers are removed');
 
+    [$plugin, $rc] = plugin();
+    $now = new DateTimeImmutable('2026-12-26');
+    $bounds = instance_call($plugin, 'date_bounds', 'last7', $now);
+    same(['2026-12-20', '2026-12-26'], array_map(static function ($date) { return $date->format('Y-m-d'); }, $bounds), 'rolling last seven days include today and six previous days');
+    $bounds = instance_call($plugin, 'date_bounds', 'lastmonth', $now);
+    same(['2026-11-01', '2026-11-30'], array_map(static function ($date) { return $date->format('Y-m-d'); }, $bounds), 'calendar last month boundaries');
+    $bounds = instance_call($plugin, 'date_bounds', 'older1year', $now);
+    same(null, $bounds[0], 'older preset has no start boundary');
+    same('2025-12-25', $bounds[1]->format('Y-m-d'), 'older preset is exclusive of the anniversary');
+    same('SINCE "01-Jan-2026" BEFORE "01-Feb-2026"', $plugin->get_search_query([part('DATE_RANGE', '2026-01-01..2026-01-31')]), 'range uses inclusive end with IMAP BEFORE next day');
+    same('SENTSINCE "01-Jan-2026" SENTBEFORE "01-Feb-2026"', $plugin->get_search_query([part('SENT_DATE_RANGE', '2026-01-01..2026-01-31')]), 'sent range uses sent date headers');
+    same('SINCE "01-Jan-2026"', $plugin->get_search_query([part('DATE_RANGE', '2026-01-01..')]), 'open start range');
+    same('BEFORE "01-Feb-2026"', $plugin->get_search_query([part('DATE_RANGE', '..2026-01-31')]), 'open end range');
+    same('NOT (SINCE "01-Jan-2026" BEFORE "01-Feb-2026")', $plugin->get_search_query([part('DATE_RANGE', '2026-01-01..2026-01-31', 'and', true)]), 'negation applies to whole range');
+    same(0, $plugin->get_search_query([part('DATE_RANGE', '2026-02-02..2026-02-01')]), 'reversed date range rejected');
+    same(0, $plugin->get_search_query([part('DATE_RANGE', '2026-02-30..')]), 'invalid range date rejected');
+    $native_attachment = instance_call($plugin, 'attachment_command');
+    truth(strpos($native_attachment, 'HEADER Content-Type ' . rcube_imap_generic::escape('application/')) !== false, 'attachment uses native content type');
+    truth(strpos($native_attachment, 'KEYWORD $HasAttachment NOT KEYWORD $HasNoAttachment') !== false, 'attachment uses native keyword semantics');
+    same($native_attachment, $plugin->get_search_query([part('HAS_ATTACHMENT')]), 'has attachment is a valueless native criterion');
+    same('NOT (' . $native_attachment . ')', $plugin->get_search_query([part('NO_ATTACHMENT')]), 'no attachment negates the whole native expression');
+    same($native_attachment, $plugin->get_search_query([part('NO_ATTACHMENT', '', 'and', true)]), 'Not reverses no attachment');
+    same('OR (' . $native_attachment . ') HEADER SUBJECT x', $plugin->get_search_query([part('HAS_ATTACHMENT'), part('SUBJECT', 'x', 'or')]), 'attachment is grouped when used as an OR operand');
+    same([], instance_call($plugin, 'search_flag_filters', [part('HAS_ATTACHMENT')]), 'attachment does not trigger native flag refresh');
+
+    $group = static function ($children, $method = 'and', $not = false, $excluded = false) { return ['type' => 'group', 'method' => $method, 'not' => $not, 'excluded' => $excluded, 'children' => $children]; };
+    same('OR HEADER SUBJECT root (OR (HEADER SUBJECT a HEADER SUBJECT b) HEADER SUBJECT c)', $plugin->get_search_query([
+        part('SUBJECT', 'root'), $group([part('SUBJECT', 'a'), part('SUBJECT', 'b')], 'or'), part('SUBJECT', 'c', 'or'),
+    ]), 'nested group is atomic in an outer OR chain');
+    same('HEADER SUBJECT root NOT (OR HEADER SUBJECT a HEADER SUBJECT b)', $plugin->get_search_query([
+        part('SUBJECT', 'root'), $group([part('SUBJECT', 'a'), part('SUBJECT', 'b', 'or')], 'and', true),
+    ]), 'group Not negates its whole expression');
+    same('HEADER SUBJECT root', $plugin->get_search_query([part('SUBJECT', 'root'), $group([part('SUBJECT', 'ignored')], 'or', false, true)]), 'excluded group is ignored');
+    $deep = [part('SUBJECT', 'deep')];
+    for ($i = 0; $i < 6; $i++) { $deep = [$group($deep)]; }
+    same(0, $plugin->get_search_query($deep), 'group depth is bounded');
+    same(0, $plugin->get_search_query([$group(array_fill(0, 100, part('SUBJECT', 'x')))]), 'criteria limit includes groups and children');
+
+    [$plugin, $rc] = plugin();
+    $rc->storage->folders = ['INBOX', 'Archive', 'Archive/Child', 'Trash', 'Trash/Old', 'Junk', 'Spam', 'Sent'];
+    $rc->config->set('trash_mbox', 'Trash');
+    $rc->config->set('junk_mbox', 'Junk');
+    $scope = instance_call($plugin, 'normalize_folder_scope', 'INBOX', ['INBOX', 'Archive', 'INBOX'], true, true, true);
+    same(['INBOX', 'Archive', 'Archive/Child'], instance_call($plugin, 'search_folders', 'INBOX', true, $scope), 'selected folders include subfolders once and exclude Trash/Spam');
+    same(['Archive', 'Archive/Child', 'INBOX', 'Sent'], instance_call($plugin, 'search_folders', 'all', false, $scope), 'all folders excludes configured and conventional Trash/Spam roots and descendants');
+    $trash_scope = instance_call($plugin, 'normalize_folder_scope', 'Trash', [], false, true, true);
+    same([], instance_call($plugin, 'search_folders', 'Trash', false, $trash_scope), 'explicitly excluded folder never falls back to Inbox');
+    $scope = instance_call($plugin, 'normalize_folder_scope', 'INBOX', ['INBOX', 'Sent'], false, false, false);
+    $queries = instance_call($plugin, 'search_queries', [part('QUICK_SEARCH', 'x')], ['INBOX', 'Sent'], $scope, ['subject', 'from'], ['INBOX' => ['subject', 'from'], 'Sent' => ['subject', 'to']]);
+    same(['INBOX' => 'OR HEADER SUBJECT x HEADER FROM x', 'Sent' => 'OR HEADER SUBJECT x HEADER TO x'], $queries, 'explicit multiple folders use each native field set');
+    $scope = instance_call($plugin, 'normalize_folder_scope', 'INBOX', ['INBOX', 'Archive'], false, false, false);
+    same('OR HEADER SUBJECT x HEADER FROM x', instance_call($plugin, 'search_queries', [part('QUICK_SEARCH', 'x')], ['INBOX', 'Archive'], $scope, ['subject', 'from'], []), 'identical folder headers share one native query');
+
+    [$plugin, $rc] = plugin();
+    $prior = new TestResult('INBOX', 2);
+    $prior->uids = '4,7';
+    $_SESSION = ['search_request' => 'native-token', 'search' => ['HEADER SUBJECT original', $prior, 'UTF-8', 'date', false], 'search_scope' => 'base', 'mbox' => 'INBOX'];
+    $_POST = ['search' => [part('SUBJECT', 'new')], 'folder' => 'Archive', 'within_results' => 'true', '_search' => 'native-token'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same(['INBOX'], $rc->storage->search_calls[0][0], 'native refinement inherits the result folder instead of the posted folder');
+    same('UID 4,7 (HEADER SUBJECT original) (HEADER SUBJECT new)', $rc->storage->search_calls[0][1], 'refinement intersects the exact native UID set and prior criteria');
+    same('HEADER SUBJECT original', $_SESSION['av_refinement_parent'], 'refinement parent is stored without UIDs for saving');
+    same('(HEADER SUBJECT original) (HEADER SUBJECT new)', $_SESSION['av_refinement_query'], 'refinement query without UIDs is retained for chaining');
+    $request = $rc->output->env['search_request'];
+    $rc->output = new TestOutput();
+    $_POST = ['_search' => $request, '_page' => '1'];
+    response(function () use ($plugin) { $plugin->trigger_search_pagination(); });
+    same(1, count($rc->storage->search_calls), 'refinement pagination reuses the native set');
+    $rc->output = new TestOutput();
+    $_POST = ['search' => [part('SUBJECT', 'new')], 'within_results' => 'true', '_search' => 'wrong'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same('searchexpired', $rc->output->messages[0][0], 'refinement rejects stale result tokens');
+    same(1, count($rc->storage->search_calls), 'stale refinement never reaches IMAP');
+
+    [$plugin, $rc] = plugin();
+    $multi = new TestResult(['INBOX', 'Archive', 'Trash'], 2, true);
+    $multi->sets = [new TestResult('INBOX', 2), new TestResult('Archive', 0), new TestResult('Trash', 1)];
+    $multi->sets[0]->uids = '4,7';
+    $multi->sets[2]->uids = '9';
+    $_SESSION = ['search_request' => 'native-multi', 'search' => ['HEADER SUBJECT original', $multi, 'UTF-8', 'date', false], 'search_scope' => 'all', 'mbox' => 'INBOX'];
+    $rc->storage->folders = ['INBOX', 'Archive', 'Trash'];
+    $_POST = ['search' => [part('SUBJECT', 'new')], 'folder' => 'all', 'within_results' => 'true', '_search' => 'native-multi'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same(['INBOX', 'Trash'], $rc->storage->search_calls[0][0], 'multifolder refinement omits folders with no prior results');
+    same(['INBOX' => 'UID 4,7 (HEADER SUBJECT original) (HEADER SUBJECT new)', 'Trash' => 'UID 9 (HEADER SUBJECT original) (HEADER SUBJECT new)'], $rc->storage->search_calls[0][1], 'each folder is restricted to its own prior UIDs');
+
+    [$plugin, $rc] = plugin();
+    $rc->user->prefs['advanced_search'] = [
+        'Old' => ['search' => [part('SUBJECT', 'x')], 'folder' => 'INBOX'],
+        'Existing' => ['search' => [part('SUBJECT', 'y')], 'folder' => 'Archive'],
+    ];
+    $_POST = ['search_name' => 'Old', 'favorite' => 'true'];
+    response(function () use ($plugin) { $plugin->favorite_search(); });
+    same(true, $rc->user->prefs['advanced_search']['Old']['favorite'], 'favorite persists');
+    same(['Old', 'Existing'], instance_call($plugin, 'get_saved_search_names'), 'favorites sort first');
+    same(['Old'], instance_call($plugin, 'get_saved_search_names', true), 'favorites are exposed separately');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Old', 'new_name' => 'Existing'];
+    response(function () use ($plugin) { $plugin->rename_search(); });
+    same('searchnameexists', $rc->output->messages[0][0], 'rename does not overwrite another saved search');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Old', 'new_name' => 'Renamed'];
+    response(function () use ($plugin) { $plugin->rename_search(); });
+    same(true, $rc->user->prefs['advanced_search']['Renamed']['favorite'], 'rename preserves favorite and criteria');
+    same(false, isset($rc->user->prefs['advanced_search']['Old']), 'rename removes old key');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Renamed'];
+    response(function () use ($plugin) { $plugin->run_saved_search(); });
+    same('HEADER SUBJECT x', $rc->storage->search_calls[0][1], 'one-click saved search runs without rebuilding the form');
+    same('Renamed', command($rc->output, 'plugin.load_saved_search')[0]['search_name'], 'run also loads the saved form');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Renamed', 'search' => [part('SUBJECT', 'updated')], 'folder' => 'INBOX'];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('searchnameexists', $rc->output->messages[0][0], 'saving an existing name cannot silently overwrite it');
+    same('x', $rc->user->prefs['advanced_search']['Renamed']['search'][0]['filter-val'], 'the prior saved criteria remain intact');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Renamed', 'search' => [part('SUBJECT', 'updated')], 'folder' => 'INBOX', 'overwrite' => 'true'];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('updated', $rc->user->prefs['advanced_search']['Renamed']['search'][0]['filter-val'], 'explicit overwrite updates criteria');
+    same(true, $rc->user->prefs['advanced_search']['Renamed']['favorite'], 'overwrite preserves favorite');
+
+    [$plugin, $rc] = plugin();
+    $rc->user->prefs['advanced_search']['Refined'] = ['search' => [part('SUBJECT', 'confirmation')], 'folder' => 'INBOX', 'base_query' => 'HEADER SUBJECT original'];
+    $_POST = ['saved_name' => 'Refined', 'search' => [part('SUBJECT', 'updated')], 'folder' => 'Archive'];
+    response(function () use ($plugin) { $plugin->trigger_search(); });
+    same(['INBOX'], $rc->storage->search_calls[0][0], 'editing a saved refinement retains its original folder scope');
+    same('(HEADER SUBJECT original) (HEADER SUBJECT updated)', $rc->storage->search_calls[0][1], 'editing a saved refinement reapplies its semantic parent');
+    same('HEADER SUBJECT original', $_SESSION['av_refinement_parent'], 'the saved parent remains available for later refinement');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Refined', 'saved_name' => 'Refined', 'search' => [part('SUBJECT', 'updated')], 'folder' => 'Archive', 'overwrite' => 'true'];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('HEADER SUBJECT original', $rc->user->prefs['advanced_search']['Refined']['base_query'], 'overwrite retains the saved refinement parent');
+    same('INBOX', $rc->user->prefs['advanced_search']['Refined']['folder'], 'overwrite retains the saved refinement folder');
+    $rc->output = new TestOutput();
+    $_POST = ['search_name' => 'Copy', 'saved_name' => 'Refined', 'search' => [part('SUBJECT', 'copy')], 'folder' => 'Archive'];
+    response(function () use ($plugin) { $plugin->save_search(); });
+    same('HEADER SUBJECT original', $rc->user->prefs['advanced_search']['Copy']['base_query'], 'saving a copy of a refinement retains its semantic parent');
+
     echo "OK ($tests assertions)\n";
 } catch (Throwable $e) {
-    fwrite(STDERR, $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
+    $message = $e->getMessage() . "\n" . $e->getTraceAsString() . "\n";
+    if (defined('STDERR')) { fwrite(STDERR, $message); } else { echo $message; }
     exit(1);
 }

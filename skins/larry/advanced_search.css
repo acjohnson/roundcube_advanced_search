@@ -215,3 +215,13 @@ input.delete_search:active {
 #adsearch-popup input[name="filter-val"] {
     margin-right: 4px;
 }
+
+.advanced_search_dialog .saved_searches { margin-bottom: 8px; }
+.advanced_search_dialog .saved_searches button { margin: 0 3px; }
+#adsearch-popup .adv-search-group-box { border: 1px solid #aaa; padding: 4px; margin: 3px 0; }
+#adsearch-popup .adv-search-group-table { width: 100%; }
+#adsearch-popup .adv-search-group-title { font-weight: bold; }
+#adsearch-popup .adv-search-preview, #adsearch-popup .adv-search-refinement { margin-top: 8px; }
+#adsearch-popup .adv-search-folder-list { margin: 3px 0; }
+#adsearch-popup .adv-search-date-options input, #adsearch-popup .adv-search-date-options select { margin: 0 3px; }
+.advanced-search-within { margin-left: 6px; }

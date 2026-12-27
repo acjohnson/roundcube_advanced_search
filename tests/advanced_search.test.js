@@ -10,17 +10,19 @@ const root = path.resolve(__dirname, '..');
 const pluginSource = fs.readFileSync(path.join(root, 'advanced_search.js'), 'utf8');
 const jqueryUiSource = fs.readFileSync(require.resolve('jquery-ui-dist/jquery-ui.js'), 'utf8');
 
-const fields = '<select name="filter"><option value="QUICK_SEARCH">Quick search fields</option><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option></select>'
+const fields = '<select name="filter"><option value="QUICK_SEARCH">Quick search fields</option><option value="SUBJECT">Subject</option><option value="SUBJECT_OR_FROM">Subject or From</option><option value="SEEN">Read</option><option value="HEADER FROM">From</option><option value="LARGER">Larger</option><option value="SINCE">Since</option><option value="DATE_RANGE">Date range (received)</option><option value="SENT_DATE_RANGE">Date range (sent)</option><option value="HAS_ATTACHMENT">Has attachment</option><option value="NO_ATTACHMENT">No attachment</option></select>'
     + '<label><input type="checkbox" name="not">Not</label>'
     + '<input name="filter-val" type="text">'
+    + '<span class="adv-search-date-options" style="display:none"><select name="date-preset"><option value="">Custom dates</option><option value="today">Today</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option><option value="older1year">Older than 1 year</option></select><input name="date-to" type="text" style="display:none"></span>'
     + '<label><input type="checkbox" name="filter-exclude">Exclude</label>'
     + '<button type="button" name="add">Add</button>';
 const row = '<tr class="adv-search-criteria"><td><select name="method"><option value="and">And</option><option value="or">Or</option></select></td><td>' + fields + '<button type="button" name="delete">Delete</button></td></tr>';
-const html = '<div id="adsearch-popup"><form><table><tbody>'
-    + '<tr class="adv-search-folder"><td><input type="submit" name="search" value="Search"></td><td><select name="folder"><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="all">All</option></select><label class="sub-folders"><input type="checkbox" name="subfolder">Subfolders</label></td></tr>'
+const group = '<tr class="adv-search-group"><td><select name="group-method"><option value="and">And</option><option value="or">Or</option></select></td><td class="adv-search-group-content"><div class="adv-search-group-box"><input type="checkbox" name="group-not"><input type="checkbox" name="group-exclude"><button name="group_add" type="button">Add</button><button name="group_add_group" type="button">Add group</button><button name="group_delete" type="button">Remove group</button><table class="adv-search-group-table"><tbody>' + row + '</tbody></table></div></td></tr>';
+const html = '<div id="adsearch-popup"><form><table class="adv-search-table"><tbody>'
+    + '<tr class="adv-search-folder"><td><input type="submit" name="search" value="Search"></td><td><select name="folder"><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="Sent">Sent</option><option value="Trash">Trash</option><option value="Junk">Junk</option><option value="all">All</option></select><label class="sub-folders"><input type="checkbox" name="subfolder">Subfolders</label><label><input type="checkbox" name="multiple_folders">Multiple folders</label><span class="adv-search-folder-list" style="display:none"><select name="folders[]" multiple><option value="INBOX">Inbox</option><option value="Archive">Archive</option><option value="Sent">Sent</option><option value="Trash">Trash</option><option value="Junk">Junk</option></select></span><label class="adv-search-exclude-trash"><input type="checkbox" name="exclude_trash">Exclude Trash</label><label class="adv-search-exclude-spam"><input type="checkbox" name="exclude_spam">Exclude Spam</label><span class="adv-search-where">Where</span></td></tr>'
     + '<tr class="adv-search-criteria"><td></td><td>' + fields + '</td></tr>'
-    + '<tr class="adv-search-actions"><td></td><td><input type="button" id="save_the_search" value="Save"><input type="reset" value="Reset"><input type="button" name="delete" class="delete_search" value="Delete" style="display:none"></td></tr>'
-    + '</tbody></table><p class="adv-search-native-fields" aria-live="polite">Quick search fields:</p></form></div>';
+    + '<tr class="adv-search-actions"><td></td><td><input type="button" id="save_the_search" value="Save"><input type="reset" value="Reset"><input type="button" name="delete" class="delete_search" value="Delete" style="display:none"><button name="add_group" type="button">Add group</button><button name="search_within" type="button" style="display:none">Search within results</button><button name="new_search" type="button" style="display:none">New search</button></td></tr>'
+    + '</tbody></table><p class="adv-search-refinement" style="display:none">Searching within the current results.</p><p class="adv-search-native-fields" aria-live="polite">Quick search fields:</p><p class="adv-search-preview"><strong>Criteria preview: </strong><span>No active criteria.</span></p></form></div>';
 
 function setup() {
     const dom = new JSDOM('<!doctype html><html><body><div id="message"></div></body></html>', {
@@ -99,8 +101,9 @@ function setup() {
 
 function openSearch(ctx, names = []) {
     ctx.rcmail.triggerEvent('plugin.show', {
-        title: 'Advanced Search', html, row, saved_searches: names,
-        date_criteria: ['SINCE'], flag_criteria: ['SEEN'], email_criteria: ['HEADER FROM'], size_criteria: ['LARGER'],
+        title: 'Advanced Search', html, row, group, saved_searches: names,
+        date_criteria: ['SINCE', 'DATE_RANGE', 'SENT_DATE_RANGE'], flag_criteria: ['SEEN', 'HAS_ATTACHMENT', 'NO_ATTACHMENT'], email_criteria: ['HEADER FROM'], size_criteria: ['LARGER'],
+        range_criteria: ['DATE_RANGE', 'SENT_DATE_RANGE'], date_presets: ['today', 'last7', 'last30', 'older1year'],
     });
 }
 
@@ -261,6 +264,198 @@ test('native quick fields are the default and follow live folder options without
     request = calls(ctx, 'request').at(-1)[2];
     assert.deepEqual(Array.from(request.search, part => part.filter), ['SUBJECT', 'SUBJECT']);
     assert.equal(request.quick_headers, 'subject');
+    close(ctx);
+});
+
+test('search within results resets criteria, retains the active token and starts a fresh search explicitly', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    rcmail.env.search_request = 'native-result';
+    rcmail.env.messagecount = 3;
+    openSearch(ctx);
+    let $form = $('#adsearch-popup form');
+    $form.find('[name=filter-val]').first().val('previous');
+    assert.notEqual($form.find('[name=search_within]').css('display'), 'none');
+    $form.find('[name=search_within]').trigger('click');
+    $form = $('#adsearch-popup form');
+    assert.equal($form.find('[name=filter-val]').first().val(), '');
+    assert.equal($form.find('[name=folder]').prop('disabled'), true);
+    assert.notEqual($form.find('.adv-search-refinement').css('display'), 'none');
+    $form.find('[name=filter-val]').first().val('narrow');
+    $form.trigger('submit');
+    let request = calls(ctx, 'request').at(-1)[2];
+    assert.equal(request.within_results, true);
+    assert.equal(request._search, 'native-result');
+    assert.equal(request.search[0]['filter-val'], 'narrow');
+    rcmail.env.search_request = 'advanced_search_active_11111111111111111111111111111111';
+    rcmail.triggerEvent('plugin.search_complete', true);
+    $form.find('[name=new_search]').trigger('click');
+    $form = $('#adsearch-popup form');
+    assert.equal($form.find('[name=folder]').prop('disabled'), false);
+    $form.find('[name=filter-val]').first().val('fresh');
+    $form.trigger('submit');
+    request = calls(ctx, 'request').at(-1)[2];
+    assert.equal(request.within_results, undefined);
+    assert.equal(request._search, undefined);
+    close(ctx);
+});
+
+test('loaded saved refinements keep their parent when edited and can explicitly start fresh', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    openSearch(ctx, ['Refined']);
+    rcmail.triggerEvent('plugin.load_saved_search', { search_name: 'Refined', folder: 'Archive', base_query: 'HEADER SUBJECT original', search: [{ filter: 'SUBJECT', 'filter-val': 'confirmation' }] });
+    let $form = $('#adsearch-popup form');
+    assert.equal($form.find('[name=folder]').prop('disabled'), true);
+    assert.equal($form.find('.adv-search-where').text(), 'Where: Current results');
+    assert.equal($form.find('.adv-search-refinement').text(), 'Includes the previous search.');
+    $form.find('[name=filter-val]').first().val('updated');
+    $form.trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].saved_name, 'Refined');
+    assert.equal(calls(ctx, 'request').at(-1)[2].within_results, undefined);
+    rcmail.triggerEvent('plugin.search_complete', false);
+    $form.find('[name=new_search]').trigger('click');
+    $form = $('#adsearch-popup form');
+    assert.equal($form.find('[name=folder]').prop('disabled'), false);
+    assert.equal($form.find('.adv-search-where').text(), 'Where');
+    $form.find('[name=filter-val]').first().val('fresh');
+    $form.trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].saved_name, undefined);
+    close(ctx);
+});
+
+test('multiple folders, exclusions and per-folder quick fields serialize without changing the single default', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    rcmail.env.search_mods = { '*': { subject: 1, from: 1 }, Sent: { subject: 1, to: 1 } };
+    openSearch(ctx);
+    const $form = $('#adsearch-popup form');
+    $form.find('[name=multiple_folders]').prop('checked', true).trigger('change');
+    $form.find('[name="folders[]"]').val(['INBOX', 'Sent']).trigger('change');
+    $form.find('[name=exclude_trash]').prop('checked', true);
+    $form.find('[name=exclude_spam]').prop('checked', true);
+    assert.equal($form.find('[name=folder]').prop('disabled'), true);
+    assert.match($form.find('.adv-search-native-fields').text(), /INBOX: Subject, From; Sent: Subject, To/);
+    $form.find('[name=filter-val]').first().val('mail');
+    $form.trigger('submit');
+    const request = calls(ctx, 'request').at(-1)[2];
+    assert.deepEqual(Array.from(request.folders), ['INBOX', 'Sent']);
+    assert.equal(request.exclude_trash, true);
+    assert.equal(request.exclude_spam, true);
+    assert.deepEqual(JSON.parse(request.folder_headers), { INBOX: ['subject', 'from'], Sent: ['subject', 'to'] });
+    rcmail.triggerEvent('plugin.search_complete', false);
+    $form.find('[name="folders[]"]').val(['Sent']).trigger('change');
+    assert.equal($form.find('[name=folder]').val(), 'Sent');
+    $form.find('[name=multiple_folders]').prop('checked', false).trigger('change');
+    $form.find('[name=folder]').val('all').trigger('change');
+    assert.equal($form.find('[name=multiple_folders]').prop('disabled'), true);
+    assert.equal($form.find('[name="folders[]"]').css('display'), 'none');
+    close(ctx);
+});
+
+test('date presets stay rolling, ranges serialize boundaries and attachment flags need no value', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    openSearch(ctx);
+    const $row = $('#adsearch-popup tr.adv-search-criteria').first();
+    $row.find('[name=filter]').val('DATE_RANGE').trigger('change');
+    $row.find('[name=date-preset]').val('last30').trigger('change');
+    assert.equal($row.find('[name=filter-val]').val(), 'last30');
+    assert.equal($row.find('[name=filter-val]').css('display'), 'none');
+    assert.match($('#adsearch-popup .adv-search-preview span').text(), /Last 30 days|last30/);
+    $('#adsearch-popup form').trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].search[0]['filter-val'], 'last30');
+    rcmail.triggerEvent('plugin.search_complete', false);
+    $row.find('[name=date-preset]').val('').trigger('change');
+    $row.find('[name=filter-val]').val('2026-01-01');
+    $row.find('[name=date-to]').val('2026-01-31');
+    $('#adsearch-popup form').trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].search[0]['filter-val'], '2026-01-01..2026-01-31');
+    rcmail.triggerEvent('plugin.search_complete', false);
+    $row.find('[name=filter]').val('HAS_ATTACHMENT').trigger('change');
+    assert.equal($row.find('[name=filter-val]').prop('disabled'), true);
+    $('#adsearch-popup form').trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].search[0].filter, 'HAS_ATTACHMENT');
+    close(ctx);
+});
+
+test('saved fixed date ranges restore both boundaries and a single date remains one day', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    openSearch(ctx);
+    rcmail.triggerEvent('plugin.load_saved_search', { folder: 'INBOX', search: [{ filter: 'DATE_RANGE', 'filter-val': '2026-01-01..2026-01-31' }] });
+    let $row = $('#adsearch-popup tr.adv-search-criteria').first();
+    assert.equal($row.find('[name=filter-val]').val(), '2026-01-01');
+    assert.equal($row.find('[name=date-to]').val(), '2026-01-31');
+    $('#adsearch-popup form').trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].search[0]['filter-val'], '2026-01-01..2026-01-31');
+    rcmail.triggerEvent('plugin.search_complete', false);
+    rcmail.triggerEvent('plugin.load_saved_search', { folder: 'INBOX', search: [{ filter: 'DATE_RANGE', 'filter-val': '2026-02-02' }] });
+    $row = $('#adsearch-popup tr.adv-search-criteria').first();
+    assert.equal($row.find('[name=filter-val]').val(), '2026-02-02');
+    assert.equal($row.find('[name=date-to]').val(), '2026-02-02');
+    $('#adsearch-popup form').trigger('submit');
+    assert.equal(calls(ctx, 'request').at(-1)[2].search[0]['filter-val'], '2026-02-02..2026-02-02');
+    close(ctx);
+});
+
+test('nested groups serialize recursively and preview shows parentheses and Not', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    openSearch(ctx);
+    const $root = $('#adsearch-popup tr.adv-search-criteria').first();
+    $root.find('[name=filter]').val('SUBJECT').trigger('change');
+    $root.find('[name=filter-val]').val('root');
+    $('#adsearch-popup [name=add_group]').trigger('click');
+    const $group = $('#adsearch-popup tr.adv-search-group').first();
+    $group.find('[name=group-method]').first().val('or').trigger('change');
+    $group.find('[name=group-not]').first().prop('checked', true).trigger('change');
+    const $child = $group.find('tr.adv-search-criteria').first();
+    $child.find('[name=filter]').val('SUBJECT').trigger('change');
+    $child.find('[name=filter-val]').val('child');
+    $group.find('[name=group_add_group]').first().trigger('click');
+    const $nested = $group.find('tr.adv-search-group').first();
+    $nested.find('[name=filter]').first().val('SUBJECT').trigger('change');
+    $nested.find('[name=filter-val]').first().val('nested').trigger('input');
+    assert.match($('#adsearch-popup .adv-search-preview span').text(), /root.*or.*\(not.*child.*and.*\(.*nested/i);
+    $('#adsearch-popup form').trigger('submit');
+    const parts = calls(ctx, 'request').at(-1)[2].search;
+    assert.equal(parts[0]['filter-val'], 'root');
+    assert.equal(parts[1].type, 'group');
+    assert.equal(parts[1].method, 'or');
+    assert.equal(parts[1].not, true);
+    assert.equal(parts[1].children[1].type, 'group');
+    assert.equal(parts[1].children[1].children[0]['filter-val'], 'nested');
+    close(ctx);
+});
+
+test('saved searches expose one-click Run, Rename, Overwrite and favorites safely', () => {
+    const ctx = setup();
+    const { $, rcmail } = ctx;
+    openSearch(ctx, ['Old', 'Favorite']);
+    rcmail.triggerEvent('plugin.saved_search_favorite', { name: 'Favorite', favorite: true });
+    assert.equal($('#select_saved_search option').eq(1).val(), 'Favorite');
+    assert.equal($('#select_saved_search option').eq(1).text(), '★ Favorite');
+    $('#select_saved_search').val('Favorite').trigger('change');
+    assert.equal($('.saved-search-run').prop('disabled'), false);
+    $('.saved-search-run').trigger('click');
+    assert.equal(calls(ctx, 'request').at(-1)[1], 'plugin.run_saved_search');
+    assert.equal(calls(ctx, 'request').at(-1)[2].search_name, 'Favorite');
+    rcmail.triggerEvent('plugin.search_complete', false);
+    $('.saved-search-rename').trigger('click');
+    $('.renameTheSearch input').val('<new>');
+    $('.renameTheSearch button').filter(function() { return $(this).text() === 'Rename'; }).trigger('click');
+    assert.deepEqual({ ...calls(ctx, 'request').at(-1)[2] }, { search_name: 'Favorite', new_name: '<new>' });
+    rcmail.triggerEvent('plugin.saved_search_renamed', { old: 'Favorite', new: '<new>' });
+    assert.equal($('#select_saved_search').val(), '<new>');
+    assert.equal($('#select_saved_search option').eq(1).text(), '★ <new>');
+    assert.equal($('#select_saved_search new').length, 0);
+    $('#save_the_search').trigger('click');
+    assert.equal($('.saveTheSearch input').val(), '');
+    $('.saveTheSearch .ui-dialog-buttonpane button').last().trigger('click');
+    $('.saved-search-overwrite').trigger('click');
+    assert.equal($('.saveTheSearch input').val(), '<new>');
+    assert.equal($('.saveTheSearch .ui-dialog-buttonpane button').first().text(), 'Overwrite');
     close(ctx);
 });
 

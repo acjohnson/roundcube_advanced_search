@@ -20,6 +20,8 @@ FOLDERS = {
     'Drafts': ['Draft Alpha', 'Draft Bravo'],
     'Sent': [],
     'Trash': [],
+    'Junk': [],
+    'Spam': [],
 }
 ACTIONS = {
     'Action move probe': 'action-move',
@@ -40,17 +42,19 @@ def connect(port):
     return client
 
 
-def append(client, folder, subject, identifier, index=0, flags=None, body=None, extra_subject=None, sender=None):
+def append(client, folder, subject, identifier, index=0, flags=None, body=None, extra_subject=None, sender=None, attachment=False, date=None):
     message = email.message.EmailMessage()
     message['From'] = sender or ('Zed Sender' if index % 2 else 'Amy Sender') + ' <sender@example.test>'
     message['To'] = USER
     message['Subject'] = subject
     if extra_subject is not None:
         message.set_raw('Subject', extra_subject)
-    message['Date'] = email.utils.format_datetime(datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=index))
+    message['Date'] = email.utils.format_datetime(date or (datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=index)))
     message['Message-ID'] = f'<{identifier}@example.test>'
     message.set_content(body or f'Audit message {subject} from {folder}. The content includes searchable auditmail.')
-    status, response = client.append(mailbox(folder), flags, None, message.as_bytes())
+    if attachment:
+        message.add_attachment(b'attachment probe', maintype='application', subtype='octet-stream', filename='probe.bin')
+    status, response = client.append(mailbox(folder), flags, date, message.as_bytes())
     if status != 'OK':
         raise RuntimeError(f'Could not append {subject!r} to {folder!r}: {response!r}')
 
@@ -91,7 +95,12 @@ def seed(client):
     if status != 'OK':
         raise RuntimeError(f'Could not subscribe to security folder: {response!r}')
     append(client, MALICIOUS_FOLDER, 'folderprobe', 'folder-security', body='A disposable folder-name security probe.')
-    print('Seeded 26 search messages, 3 native-action messages, 8 subject/sender probes and the folder-name probe.')
+    feature_date = datetime.datetime.now(datetime.timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0) - datetime.timedelta(days=3)
+    append(client, 'INBOX', 'Feature attachment', 'feature-attachment', body='A disposable attachment probe.', attachment=True, date=feature_date)
+    append(client, 'INBOX', 'Feature plain', 'feature-plain', body='A disposable plain-message probe.', date=feature_date + datetime.timedelta(days=1))
+    for folder in ['INBOX', 'Archive', 'Trash', 'Junk', 'Spam']:
+        append(client, folder, 'Scope probe', 'scope-' + folder.lower(), body='A disposable folder scope probe.', date=feature_date)
+    print('Seeded 26 search messages, 3 native-action messages, 8 subject/sender probes, 2 feature probes, 5 scope probes and the folder-name probe.')
 
 
 def inspect(client):

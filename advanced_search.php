@@ -22,6 +22,11 @@ class advanced_search extends rcube_plugin
     const SEARCH_REQUEST = 'advanced_search_active';
     const PLUGIN_PACKAGE = 'acjohnson/advanced_search';
     const QUICK_HEADERS = ['subject', 'from', 'to', 'cc', 'bcc', 'replyto', 'followupto', 'body', 'text'];
+    const ATTACHMENT_CRITERIA = ['HAS_ATTACHMENT', 'NO_ATTACHMENT'];
+    const RANGE_CRITERIA = ['DATE_RANGE', 'SENT_DATE_RANGE'];
+    const DATE_PRESETS = ['today', 'last7', 'last30', 'last90', 'thismonth', 'lastmonth', 'thisyear', 'lastyear', 'older1year'];
+    const MAX_GROUP_DEPTH = 5;
+    const MAX_UID_QUERY = 4000;
     const PLUGIN_INFO = array(
         'name' => 'advanced_search',
         'vendor' => 'Aaron Johnson',
@@ -221,16 +226,25 @@ class advanced_search extends rcube_plugin
             || (is_string($value) && preg_match('/^' . self::SEARCH_REQUEST . '_[a-f0-9]{32}$/D', $value) === 1);
     }
 
-    private function search_request($parts, $folder, $sub_folders, $quick_headers = [])
+    private function search_request($parts, $folder, $sub_folders, $quick_headers = [], $scope = [])
     {
         $context = [$parts, $folder, $sub_folders];
-        foreach ($parts as $part) {
-            if (($part['filter'] ?? null) === 'QUICK_SEARCH') {
-                $context[] = $quick_headers;
-                break;
+        if ($this->has_quick_search($parts)) {
+            $context[] = $quick_headers;
+        }
+        if ($scope) { $context[] = $scope; }
+        return self::SEARCH_REQUEST . '_' . md5(serialize($context));
+    }
+
+    private function has_quick_search($parts)
+    {
+        foreach ((array) $parts as $part) {
+            if (($part['filter'] ?? null) === 'QUICK_SEARCH'
+                || (($part['type'] ?? null) === 'group' && $this->has_quick_search($part['children'] ?? []))) {
+                return true;
             }
         }
-        return self::SEARCH_REQUEST . '_' . md5(serialize($context));
+        return false;
     }
 
     /**
@@ -256,6 +270,9 @@ class advanced_search extends rcube_plugin
         $this->register_action('plugin.save_search', [$this, 'save_search']);
         $this->register_action('plugin.delete_search', [$this, 'delete_search']);
         $this->register_action('plugin.get_saved_search', [$this, 'get_saved_search']);
+        $this->register_action('plugin.run_saved_search', [$this, 'run_saved_search']);
+        $this->register_action('plugin.rename_search', [$this, 'rename_search']);
+        $this->register_action('plugin.favorite_search', [$this, 'favorite_search']);
 
         $file = $this->local_skin_path() . '/advanced_search.css';
         if (is_file($this->home . '/' . $file) || (defined('RCUBE_INSTALL_PATH') && is_file(RCUBE_INSTALL_PATH . $file))) {
@@ -308,6 +325,7 @@ class advanced_search extends rcube_plugin
             $this->rc->output->set_env('advanced_search_scope', '');
             $this->rc->output->set_env('advanced_search_flag_filter', false);
             $this->rc->output->set_env('advanced_search_incomplete', false);
+            $this->rc->output->set_env('advanced_search_refined', false);
             if ($this->is_search_request($_SESSION['search_request'] ?? null)) {
                 $this->rc->output->set_env('search_scope', $this->rc->config->get('search_scope', 'base'));
             }
@@ -389,6 +407,7 @@ class advanced_search extends rcube_plugin
         $this->rc->output->set_env('advanced_search_flag_filter', !empty($flags));
         $this->rc->output->set_env('advanced_search_flags', $flags);
         $this->rc->output->set_env('advanced_search_incomplete', !empty($set[1]->incomplete));
+        $this->rc->output->set_env('advanced_search_refined', !empty($_SESSION['av_refinement_parent']));
         if ($this->rc->action === 'list' && !empty($set[1]->incomplete)) {
             $this->rc->output->command('plugin.search_continue', $_SESSION['search_request']);
         }
@@ -442,6 +461,11 @@ class advanced_search extends rcube_plugin
      */
     public function add_menu_entry()
     {
+        $label = $this->gettext('search_within_results');
+        $this->api->add_content(html::tag('a', [
+            'href' => '#', 'class' => 'button icon advanced-search-within', 'style' => 'display:none',
+            'title' => $label, 'aria-label' => $label,
+        ], html::span('inner', rcube::Q($label))), 'listcontrols');
         $displayOptions = $this->rc->config->get('advanced_search_display_options', []);
         $target_menu = (isset($displayOptions['target_menu']) && !empty($displayOptions['target_menu'])) ? $displayOptions['target_menu'] : ($this->config['target_menu'] ?? 'messagemenu');
         if ('toolbar' != $target_menu) {
@@ -508,9 +532,13 @@ class advanced_search extends rcube_plugin
     {
         $flags = [];
         foreach ((array) $parts as $part) {
-            if (is_array($part) && !$this->boolean_value($part['excluded'] ?? false)
-                && in_array($part['filter'] ?? null, (array) ($this->config['flag_criteria'] ?? []), true)
-            ) {
+            if (!is_array($part) || $this->boolean_value($part['excluded'] ?? false)) { continue; }
+            if (($part['type'] ?? null) === 'group') {
+                if (!$this->boolean_value($part['not'] ?? false)) {
+                    $flags = array_merge($flags, $this->search_flag_filters($part['children'] ?? []));
+                }
+            } elseif (in_array($part['filter'] ?? null, (array) ($this->config['flag_criteria'] ?? []), true)
+                && !in_array($part['filter'], self::ATTACHMENT_CRITERIA, true)) {
                 $flags[] = $part['filter'];
             }
         }
@@ -577,39 +605,159 @@ class advanced_search extends rcube_plugin
         return $this->normalize_quick_headers($selected);
     }
 
-    private function normalize_search_parts($input)
+    private function normalize_search_parts($input, $depth = 0, &$count = 0)
     {
-        if (!is_array($input) || count($input) > 100) {
-            return false;
-        }
-
+        if (!is_array($input) || $depth > self::MAX_GROUP_DEPTH || count($input) > 100) { return false; }
         $parts = [];
         foreach ($input as $part) {
-            if (!is_array($part) || !isset($part['filter']) || !is_string($part['filter'])) {
-                return false;
-            }
-            $filter = strtoupper(trim($part['filter']));
-            if (!array_key_exists($filter, (array) ($this->config['criteria'] ?? [])) && !in_array($filter, ['QUICK_SEARCH', 'SUBJECT_OR_FROM'], true)) {
-                return false;
-            }
+            if (++$count > 100 || !is_array($part)) { return false; }
             $method = $part['method'] ?? 'and';
-            if (!is_string($method) || !in_array(strtolower($method), ['and', 'or'], true)) {
-                return false;
+            if (!is_string($method) || !in_array(strtolower($method), ['and', 'or'], true)) { return false; }
+            $not = $this->boolean_value($part['not'] ?? false) ? 'true' : 'false';
+            $excluded = $this->boolean_value($part['excluded'] ?? false) ? 'true' : 'false';
+            if (($part['type'] ?? null) === 'group') {
+                $children = $this->normalize_search_parts($part['children'] ?? null, $depth + 1, $count);
+                if ($children === false) { return false; }
+                $parts[] = ['type' => 'group', 'method' => strtolower($method), 'not' => $not, 'excluded' => $excluded, 'children' => $children];
+                continue;
             }
+            if (!isset($part['filter']) || !is_string($part['filter'])) { return false; }
+            $filter = strtoupper(trim($part['filter']));
+            if (!array_key_exists($filter, (array) ($this->config['criteria'] ?? []))
+                && !in_array($filter, array_merge(['QUICK_SEARCH', 'SUBJECT_OR_FROM'], self::ATTACHMENT_CRITERIA, self::RANGE_CRITERIA), true)) { return false; }
             $value = $part['filter-val'] ?? '';
-            if (!is_scalar($value) || strlen((string) $value) > 4096 || strpos((string) $value, "\0") !== false) {
-                return false;
-            }
+            if (!is_scalar($value) || strlen((string) $value) > 4096 || strpos((string) $value, "\0") !== false) { return false; }
             $parts[] = [
                 'filter' => $filter,
                 'filter-val' => preg_replace('/[\r\n]+/', ' ', (string) $value),
                 'method' => strtolower($method),
-                'not' => $this->boolean_value($part['not'] ?? false) ? 'true' : 'false',
-                'excluded' => $this->boolean_value($part['excluded'] ?? false) ? 'true' : 'false',
+                'not' => $not,
+                'excluded' => $excluded,
             ];
         }
-
         return $parts;
+    }
+
+    private function normalize_folder_scope($folder, $folders = [], $sub = false, $exclude_trash = false, $exclude_spam = false)
+    {
+        if (!is_string($folder) || ($folder !== '' && !$this->valid_folder($folder))) { return false; }
+        if (!is_array($folders) || count($folders) > 100) { return false; }
+        $selected = [];
+        foreach ($folders as $name) {
+            if (!$this->valid_folder($name) || $name === '' || $name === 'all') { return false; }
+            if (!in_array($name, $selected, true)) { $selected[] = $name; }
+        }
+        if ($folder === 'all') { $selected = []; }
+        elseif ($selected) { $folder = $selected[0]; }
+        return [
+            'folder' => $folder !== '' ? $folder : ($this->rc->get_storage()->get_folder() ?: 'INBOX'),
+            'folders' => $selected,
+            'sub_folders' => $this->boolean_value($sub) ? 'true' : 'false',
+            'exclude_trash' => $this->boolean_value($exclude_trash) ? 'true' : 'false',
+            'exclude_spam' => $this->boolean_value($exclude_spam) ? 'true' : 'false',
+        ];
+    }
+
+    private function folder_headers_input($input)
+    {
+        if (is_string($input) && strlen($input) <= 32768) { $input = json_decode($input, true); }
+        if (!is_array($input) || count($input) > 100) { return []; }
+        $headers = [];
+        foreach ($input as $folder => $value) {
+            if (is_string($folder) && $this->valid_folder($folder) && $folder !== 'all' && (is_string($value) || is_array($value))) {
+                $headers[$folder] = $this->normalize_quick_headers($value);
+            }
+        }
+        return $headers;
+    }
+
+    private function folder_excluded($folder, $scope)
+    {
+        $delimiter = $this->rc->get_storage()->get_hierarchy_delimiter();
+        $types = [];
+        if ($this->boolean_value($scope['exclude_trash'] ?? false)) {
+            $types = array_merge($types, ['Trash', $this->rc->config->get('trash_mbox')]);
+        }
+        if ($this->boolean_value($scope['exclude_spam'] ?? false)) {
+            $types = array_merge($types, ['Junk', 'Spam', $this->rc->config->get('junk_mbox'), $this->rc->config->get('spam_mbox')]);
+        }
+        foreach (array_unique(array_filter($types, 'is_string')) as $name) {
+            if ($name !== '' && (strcasecmp($folder, $name) === 0 || ($delimiter && strncasecmp($folder, $name . $delimiter, strlen($name . $delimiter)) === 0))) { return true; }
+        }
+        return false;
+    }
+
+    private function parse_search_date($value)
+    {
+        $value = trim($value);
+        if ($value === '' || strlen($value) > 64) { return false; }
+        $format = $this->rc->config->get('date_format', 'Y-m-d');
+        $formats = array_unique([$format, strtr($format, ['d' => 'j']), strtr($format, ['m' => 'n']), strtr($format, ['d' => 'j', 'm' => 'n']), 'Y-m-d']);
+        foreach ($formats as $candidate) {
+            if (!is_string($candidate) || $candidate === '') { continue; }
+            $parsed = DateTimeImmutable::createFromFormat('!' . $candidate, $value);
+            $errors = DateTimeImmutable::getLastErrors();
+            if ($parsed && (!$errors || (!$errors['warning_count'] && !$errors['error_count'])) && $parsed->format($candidate) === $value) { return $parsed; }
+        }
+        return false;
+    }
+
+    private function date_bounds($value, $now = null)
+    {
+        $value = trim($value);
+        if (in_array($value, self::DATE_PRESETS, true)) {
+            $now = $now ?: new DateTimeImmutable('today');
+            switch ($value) {
+                case 'today': return [$now, $now];
+                case 'last7': return [$now->modify('-6 days'), $now];
+                case 'last30': return [$now->modify('-29 days'), $now];
+                case 'last90': return [$now->modify('-89 days'), $now];
+                case 'thismonth': return [$now->modify('first day of this month'), $now->modify('last day of this month')];
+                case 'lastmonth': return [$now->modify('first day of last month'), $now->modify('last day of last month')];
+                case 'thisyear': return [$now->setDate((int) $now->format('Y'), 1, 1), $now->setDate((int) $now->format('Y'), 12, 31)];
+                case 'lastyear': return [$now->setDate((int) $now->format('Y') - 1, 1, 1), $now->setDate((int) $now->format('Y') - 1, 12, 31)];
+                case 'older1year': return [null, $now->modify('-1 year -1 day')];
+            }
+        }
+        if (strpos($value, '..') === false) {
+            $date = $this->parse_search_date($value);
+            return $date ? [$date, $date] : false;
+        }
+        $bounds = explode('..', $value);
+        if (count($bounds) !== 2) { return false; }
+        $start = trim($bounds[0]);
+        $end = trim($bounds[1]);
+        if ($start === '' && $end === '') { return false; }
+        $start = $start === '' ? null : $this->parse_search_date($start);
+        $end = $end === '' ? null : $this->parse_search_date($end);
+        if ($start === false || $end === false || ($start && $end && $start > $end)) { return false; }
+        return [$start, $end];
+    }
+
+    private function imap_date($date)
+    {
+        $months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return $this->quote($date->format('d') . '-' . $months[(int) $date->format('n') - 1] . '-' . $date->format('Y'));
+    }
+
+    private function range_command($filter, $value)
+    {
+        $bounds = $this->date_bounds($value);
+        if ($bounds === false) { return 0; }
+        $prefix = $filter === 'SENT_DATE_RANGE' ? 'SENT' : '';
+        $commands = [];
+        if ($bounds[0]) { $commands[] = $prefix . 'SINCE ' . $this->imap_date($bounds[0]); }
+        if ($bounds[1]) { $commands[] = $prefix . 'BEFORE ' . $this->imap_date($bounds[1]->modify('+1 day')); }
+        return ['command' => implode(' ', $commands), 'group' => count($commands) > 1];
+    }
+
+    private function attachment_command()
+    {
+        if (is_callable(['rcmail_action_mail_index', 'search_has_attachment'])) { return rcmail_action_mail_index::search_has_attachment(); }
+        $types = ['application/', 'multipart/mixed', 'multipart/signed', 'multipart/report'];
+        $command = ltrim(str_repeat(' OR', count($types)));
+        foreach ($types as $type) { $command .= ' HEADER Content-Type ' . rcube_imap_generic::escape($type); }
+        return $command . ' KEYWORD $HasAttachment NOT KEYWORD $HasNoAttachment';
     }
 
     private function size_value($value)
@@ -733,12 +881,23 @@ class advanced_search extends rcube_plugin
     {
         $filter = $search_part['filter'];
         $value = $search_part['filter-val'];
-        $flag = in_array($filter, (array) ($this->config['flag_criteria'] ?? []), true);
+        $flag = in_array($filter, (array) ($this->config['flag_criteria'] ?? []), true) || in_array($filter, self::ATTACHMENT_CRITERIA, true);
         if (!$flag && trim($value) === '') {
             return 1;
         }
 
         $negated = $this->boolean_value($search_part['not']);
+        if (in_array($filter, self::ATTACHMENT_CRITERIA, true)) {
+            $command = $this->attachment_command();
+            $negated = $filter === 'NO_ATTACHMENT' ? !$negated : $negated;
+            return ['command' => $negated ? 'NOT (' . $command . ')' : $command, 'group' => !$negated];
+        }
+        if (in_array($filter, self::RANGE_CRITERIA, true)) {
+            $range = $this->range_command($filter, $value);
+            if ($range === 0) { return 0; }
+            if ($negated) { $range = ['command' => 'NOT ' . ($range['group'] ? '(' . $range['command'] . ')' : $range['command']), 'group' => false]; }
+            return $range;
+        }
         // This equivalent spelling prevents Roundcube's skip_deleted option from
         // implicitly adding UNDELETED to an explicit search for deleted messages.
         if ($filter === 'DELETED') {
@@ -779,22 +938,25 @@ class advanced_search extends rcube_plugin
 
         if (in_array($filter, (array) ($this->config['date_criteria'] ?? []), true)) {
             $value = trim($value);
-            $format = $this->rc->config->get('date_format', 'Y-m-d');
-            $formats = array_unique([$format, strtr($format, ['d' => 'j']), strtr($format, ['m' => 'n']), strtr($format, ['d' => 'j', 'm' => 'n'])]);
-            $date = false;
-            foreach ($formats as $candidate) {
-                $parsed = DateTimeImmutable::createFromFormat('!' . $candidate, $value);
-                $errors = DateTimeImmutable::getLastErrors();
-                if ($parsed && (!$errors || (!$errors['warning_count'] && !$errors['error_count'])) && $parsed->format($candidate) === $value) {
-                    $date = $parsed;
-                    break;
+            if (in_array($value, self::DATE_PRESETS, true)) {
+                $bounds = $this->date_bounds($value);
+                if (in_array($filter, ['ON', 'SENTON'], true)) {
+                    $range = $this->range_command($filter === 'SENTON' ? 'SENT_DATE_RANGE' : 'DATE_RANGE', $value);
+                    if ($negated) { $range = ['command' => 'NOT (' . $range['command'] . ')', 'group' => false]; }
+                    return $range;
                 }
+                if (in_array($filter, ['SINCE', 'SENTSINCE'], true)) {
+                    if (!$bounds[0]) { return 0; }
+                    $date = $bounds[0];
+                } else {
+                    if (!$bounds[1]) { return 0; }
+                    $date = $bounds[1]->modify('+1 day');
+                }
+            } else {
+                $date = $this->parse_search_date($value);
+                if (!$date) { return 0; }
             }
-            if (!$date) {
-                return 0;
-            }
-            $months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-            $command .= ' ' . $this->quote($date->format('d') . '-' . $months[(int) $date->format('n') - 1] . '-' . $date->format('Y'));
+            $command .= ' ' . $this->imap_date($date);
         } elseif (in_array($filter, ['LARGER', 'SMALLER'], true)) {
             $size = $this->size_value($value);
             if ($size === false) {
@@ -825,37 +987,36 @@ class advanced_search extends rcube_plugin
     public function get_search_query($input, $quick_headers = null)
     {
         $parts = $this->normalize_search_parts($input);
-        if ($parts === false) {
-            return 0;
-        }
+        if ($parts === false) { return 0; }
         if ($quick_headers !== null) {
             $quick_headers = $this->normalize_quick_headers($quick_headers);
         } else {
-            $quick_headers = [];
-            foreach ($parts as $part) {
-                if ($part['filter'] === 'QUICK_SEARCH') {
-                    $quick_headers = $this->quick_search_headers();
-                    break;
-                }
-            }
+            $quick_headers = $this->has_quick_search($parts) ? $this->quick_search_headers() : [];
         }
+        $expression = $this->compile_search_parts($parts, $quick_headers);
+        return $expression === 0 ? 0 : $expression['command'];
+    }
 
-        $command = [];
+    private function compile_search_parts($parts, $quick_headers)
+    {
+        $commands = [];
         foreach ($parts as $part) {
-            if ($this->boolean_value($part['excluded'])) {
-                continue;
+            if ($this->boolean_value($part['excluded'])) { continue; }
+            if (($part['type'] ?? null) === 'group') {
+                $command = $this->compile_search_parts($part['children'], $quick_headers);
+                if ($command === 0) { return 0; }
+                if ($command['command'] === '') { continue; }
+                if ($this->boolean_value($part['not'])) {
+                    $command = ['command' => 'NOT ' . ($command['group'] ? '(' . $command['command'] . ')' : $command['command']), 'group' => false];
+                }
+            } else {
+                $command = $this->process_search_part($part, $quick_headers);
+                if ($command === 0) { return 0; }
+                if ($command === 1) { continue; }
             }
-            $part_command = $this->process_search_part($part, $quick_headers);
-            if ($part_command === 0) {
-                return 0;
-            }
-            if ($part_command === 1) {
-                continue;
-            }
-            $command[] = ['method' => $part['method'], 'command' => $part_command['command'], 'group' => $part_command['group']];
+            $commands[] = ['method' => $part['method'], 'command' => $command['command'], 'group' => $command['group']];
         }
-
-        return $this->build_search_string($command);
+        return $this->build_search_expression($commands);
     }
 
     /**
@@ -866,6 +1027,11 @@ class advanced_search extends rcube_plugin
      * @return The command string
      */
     private function build_search_string($command_array)
+    {
+        return $this->build_search_expression($command_array)['command'];
+    }
+
+    private function build_search_expression($command_array)
     {
         $groups = [];
         $group = [];
@@ -895,11 +1061,11 @@ class advanced_search extends rcube_plugin
                 $command = 'OR ' . $left_command . ' ' . $right_command;
                 $right_group = true;
             }
-            $commands[] = $command;
+            $commands[] = ['command' => $command, 'group' => $right_group];
         }
 
         // IMAP implicitly ANDs adjacent criteria; parentheses preserve OR groups.
-        return implode(' ', $commands);
+        return ['command' => implode(' ', array_column($commands, 'command')), 'group' => count($commands) > 1 || (isset($commands[0]) && $commands[0]['group'])];
     }
 
     /**
@@ -911,10 +1077,15 @@ class advanced_search extends rcube_plugin
     {
         $ret = ['html' => $this->generate_searchbox(),
             'row' => $this->add_row(),
+            'group' => $this->add_group(),
             'saved_searches' => $this->get_saved_search_names(),
+            'saved_favorites' => $this->get_saved_search_names(true),
             'title' => $this->i18n_strings['advsearch'],
-            'date_criteria' => $this->config['date_criteria'] ?? [],
-            'flag_criteria' => $this->config['flag_criteria'] ?? [],
+            'date_criteria' => array_values(array_unique(array_merge((array) ($this->config['date_criteria'] ?? []), self::RANGE_CRITERIA))),
+            'flag_criteria' => array_values(array_unique(array_merge((array) ($this->config['flag_criteria'] ?? []), self::ATTACHMENT_CRITERIA))),
+            'range_criteria' => self::RANGE_CRITERIA,
+            'attachment_criteria' => self::ATTACHMENT_CRITERIA,
+            'date_presets' => self::DATE_PRESETS,
             'email_criteria' => $this->config['email_criteria'] ?? [],
             'size_criteria' => $this->config['size_criteria'] ?? ['LARGER', 'SMALLER'],
             'default_criterion' => $this->config['default_criterion'] ?? 'QUICK_SEARCH',
@@ -937,6 +1108,7 @@ class advanced_search extends rcube_plugin
         $layout_table->add_row(['class' => 'adv-search-folder']);
         $layout_table->add(['class' => 'adv-search-top-action'], $search_button->show());
         $folderConfig = ['name' => 'folder', 'id' => 'advanced-search-folder'];
+        $multiConfig = ['name' => 'folders[]', 'id' => 'advanced-search-folders', 'multiple' => 'multiple', 'size' => 5];
         $layout_table->add(
             ['class' => 'adv-search-folder-options'],
             html::label('advanced-search-folder', rcube::Q($this->i18n_strings['in']) . ': ') .
@@ -944,6 +1116,19 @@ class advanced_search extends rcube_plugin
             html::tag('label', ['class' => 'sub-folders'],
                 rcube::Q($this->i18n_strings['andsubfolders']) . ': ' .
                 html::tag('input', ['type' => 'checkbox', 'name' => 'subfolder'])
+            ) .
+            html::tag('label', ['class' => 'adv-search-multiple'],
+                rcube::Q($this->gettext('multiple_folders')) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'multiple_folders'])
+            ) .
+            html::tag('span', ['class' => 'adv-search-folder-list', 'style' => 'display:none'],
+                html::label('advanced-search-folders', rcube::Q($this->gettext('select_folders')) . ': ') .
+                $this->folder_selector($multiConfig, false)->show([])
+            ) .
+            html::tag('label', ['class' => 'adv-search-exclude-trash'],
+                html::tag('input', ['type' => 'checkbox', 'name' => 'exclude_trash']) . ' ' . rcube::Q($this->gettext('exclude_trash'))
+            ) .
+            html::tag('label', ['class' => 'adv-search-exclude-spam'],
+                html::tag('input', ['type' => 'checkbox', 'name' => 'exclude_spam']) . ' ' . rcube::Q($this->gettext('exclude_spam'))
             ) .
             html::span('adv-search-where', rcube::Q($this->i18n_strings['where']))
         );
@@ -953,7 +1138,10 @@ class advanced_search extends rcube_plugin
         $layout_table->add(['class' => 'adv-search-fields'], $first_row);
         $layout_table->add_row(['class' => 'adv-search-actions']);
         $layout_table->add(['class' => 'adv-search-bottom-action'], $search_button->show());
-        $layout_table->add(['class' => 'adv-search-secondary-actions'], $save_button . ' ' . $reset_button->show() . ' ' . $delete_button->show());
+        $group_button = html::tag('button', ['type' => 'button', 'name' => 'add_group', 'class' => 'button add_group'], rcube::Q($this->gettext('add_group')));
+        $within_button = html::tag('button', ['type' => 'button', 'name' => 'search_within', 'class' => 'button search_within', 'style' => 'display:none'], rcube::Q($this->gettext('search_within_results')));
+        $new_button = html::tag('button', ['type' => 'button', 'name' => 'new_search', 'class' => 'button new_search', 'style' => 'display:none'], rcube::Q($this->gettext('new_search')));
+        $layout_table->add(['class' => 'adv-search-secondary-actions'], $save_button . ' ' . $reset_button->show() . ' ' . $delete_button->show() . ' ' . $group_button . ' ' . $within_button . ' ' . $new_button);
 
         $native_fields = array_map([$this, 'quick_header_label'], $this->quick_search_headers($this->rc->get_storage()->get_folder()));
         return html::tag(
@@ -963,8 +1151,10 @@ class advanced_search extends rcube_plugin
                 'form',
                 ['method' => 'post', 'action' => '#'],
                 $layout_table->show()
+                    . html::tag('p', ['class' => 'adv-search-refinement', 'aria-live' => 'polite', 'style' => 'display:none'], rcube::Q($this->gettext('refinement_hint')))
                     . html::tag('p', ['class' => 'adv-search-hint'], rcube::Q($this->gettext('subject_search_hint')))
                     . html::tag('p', ['class' => 'adv-search-native-fields', 'aria-live' => 'polite'], rcube::Q($this->gettext('quick_search_fields') . ' ' . implode(', ', $native_fields)))
+                    . html::tag('p', ['class' => 'adv-search-preview', 'aria-live' => 'polite'], html::tag('strong', null, rcube::Q($this->gettext('criteria_preview')) . ': ') . html::tag('span', null, rcube::Q($this->gettext('preview_empty'))))
             )
         );
     }
@@ -986,6 +1176,7 @@ class advanced_search extends rcube_plugin
         $criteria = (array) ($this->config['criteria'] ?? []);
         $criteria['QUICK_SEARCH'] = $criteria['QUICK_SEARCH'] ?? $this->gettext('QUICK_SEARCH');
         $criteria['SUBJECT_OR_FROM'] = $criteria['SUBJECT_OR_FROM'] ?? $this->gettext('SUBJECT_OR_FROM');
+        foreach (array_merge(self::ATTACHMENT_CRITERIA, self::RANGE_CRITERIA) as $key) { $criteria[$key] = $criteria[$key] ?? $this->gettext($key); }
         $preferred = (array) ($this->config['prefered_criteria'] ?? []);
         if (!in_array('QUICK_SEARCH', $preferred, true)) { array_unshift($preferred, 'QUICK_SEARCH'); }
         if (!in_array('SUBJECT_OR_FROM', $preferred, true)) { $preferred[] = 'SUBJECT_OR_FROM'; }
@@ -995,8 +1186,8 @@ class advanced_search extends rcube_plugin
         $all_criteria = [
             $this->gettext('Common') => $preferred,
             $this->gettext('Addresses') => $this->config['email_criteria'] ?? [],
-            $this->gettext('Dates') => $this->config['date_criteria'] ?? [],
-            $this->gettext('Flags') => $this->config['flag_criteria'] ?? [],
+            $this->gettext('Dates') => array_values(array_unique(array_merge((array) ($this->config['date_criteria'] ?? []), self::RANGE_CRITERIA))),
+            $this->gettext('Flags') => array_values(array_unique(array_merge((array) ($this->config['flag_criteria'] ?? []), self::ATTACHMENT_CRITERIA))),
             $this->gettext('Other') => $this->config['other_criteria'] ?? [],
         ];
 
@@ -1017,6 +1208,12 @@ class advanced_search extends rcube_plugin
         $tmp = html::tag('select', ['name' => 'filter', 'aria-label' => $this->gettext('searchcriteria')], $optgroups);
         $tmp .= html::tag('label', ['class' => 'adv-search-not'], rcube::Q($this->i18n_strings['not']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'not']));
         $tmp .= html::tag('input', ['type' => 'text', 'name' => 'filter-val', 'aria-label' => $this->gettext('searchvalue')]);
+        $preset = new html_select(['name' => 'date-preset', 'aria-label' => $this->gettext('date_preset')]);
+        $preset->add($this->gettext('custom_dates'), '');
+        foreach (self::DATE_PRESETS as $key) { $preset->add($this->gettext($key), $key); }
+        $tmp .= html::tag('span', ['class' => 'adv-search-date-options', 'style' => 'display:none'],
+            $preset->show('') . html::tag('input', ['type' => 'text', 'name' => 'date-to', 'aria-label' => $this->gettext('date_to'), 'style' => 'display:none'])
+        );
         $tmp .= html::tag('label', ['class' => 'adv-search-exclude'], rcube::Q($this->i18n_strings['exclude']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'filter-exclude']));
         $tmp .= html::tag('button', ['type' => 'button', 'name' => 'add', 'class' => 'add'], rcube::Q($this->i18n_strings['addfield']));
 
@@ -1046,6 +1243,24 @@ class advanced_search extends rcube_plugin
         return $row_html;
     }
 
+    public function add_group()
+    {
+        $method = new html_select(['name' => 'group-method', 'aria-label' => $this->gettext('searchoperator')]);
+        $method->add($this->i18n_strings['and'], 'and');
+        $method->add($this->i18n_strings['or'], 'or');
+        $controls = html::tag('span', ['class' => 'adv-search-group-title'], rcube::Q($this->gettext('group'))) . ' ' .
+            html::tag('label', null, rcube::Q($this->i18n_strings['not']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'group-not'])) . ' ' .
+            html::tag('label', null, rcube::Q($this->i18n_strings['exclude']) . ': ' . html::tag('input', ['type' => 'checkbox', 'name' => 'group-exclude'])) . ' ' .
+            html::tag('button', ['type' => 'button', 'name' => 'group_add', 'class' => 'button'], rcube::Q($this->i18n_strings['addfield'])) . ' ' .
+            html::tag('button', ['type' => 'button', 'name' => 'group_add_group', 'class' => 'button'], rcube::Q($this->gettext('add_group'))) . ' ' .
+            html::tag('button', ['type' => 'button', 'name' => 'group_delete', 'class' => 'button'], rcube::Q($this->gettext('remove_group')));
+        $table = html::tag('table', ['class' => 'adv-search-group-table'], html::tag('tbody', null, $this->add_row()));
+        return html::tag('tr', ['class' => 'adv-search-group'],
+            html::tag('td', ['class' => 'adv-search-and-or'], $method->show('and')) .
+            html::tag('td', ['class' => 'adv-search-group-content'], html::tag('div', ['class' => 'adv-search-group-box'], $controls . $table))
+        );
+    }
+
     /**
      * Return folders list as html_select object.
      *
@@ -1056,10 +1271,10 @@ class advanced_search extends rcube_plugin
      *
      * @return html_select HTML drop-down object
      */
-    public function folder_selector($p = [])
+    public function folder_selector($p = [], $include_all = true)
     {
         $select = rcmail_action::folder_selector($p);
-        $select->add($this->i18n_strings['allfolders'], 'all');
+        if ($include_all) { $select->add($this->i18n_strings['allfolders'], 'all'); }
         return $select;
     }
 
@@ -1082,23 +1297,59 @@ class advanced_search extends rcube_plugin
     /**
      * Run the advanced search once and let Roundcube paginate the saved native result.
      */
-    public function trigger_search($inPagination = false)
+    public function trigger_search($inPagination = false, $provided = null)
     {
         $storage = $this->rc->get_storage();
-        $search = $inPagination ? ($_SESSION['av_search'] ?? null) : rcube_utils::get_input_value('search', rcube_utils::INPUT_POST, true);
+        $source = $provided !== null ? $provided : $_POST;
+        $search = $inPagination ? ($_SESSION['av_search'] ?? null) : ($provided !== null ? ($source['search'] ?? null) : rcube_utils::get_input_value('search', rcube_utils::INPUT_POST, true));
         $parts = $this->normalize_search_parts($search);
-        $mbox = $inPagination ? ($_SESSION['av_folder'] ?? '') : rcube_utils::get_input_string('folder', rcube_utils::INPUT_POST, true);
-        $current = $inPagination ? ($_SESSION['av_current_folder'] ?? $storage->get_folder() ?: 'INBOX') : rcube_utils::get_input_string('current_folder', rcube_utils::INPUT_POST, true);
-        if (($mbox !== '' && !$this->valid_folder($mbox)) || ($current !== '' && !$this->valid_folder($current))) {
+        $mbox = $inPagination ? ($_SESSION['av_folder'] ?? '') : ($provided !== null ? ($source['folder'] ?? '') : rcube_utils::get_input_string('folder', rcube_utils::INPUT_POST, true));
+        $current = $inPagination ? ($_SESSION['av_current_folder'] ?? $storage->get_folder() ?: 'INBOX') : ($provided !== null ? ($source['current_folder'] ?? '') : rcube_utils::get_input_string('current_folder', rcube_utils::INPUT_POST, true));
+        $folders_input = $inPagination ? ($_SESSION['av_folders'] ?? []) : ($provided !== null ? ($source['folders'] ?? []) : (rcube_utils::get_input_value('folders', rcube_utils::INPUT_POST, true) ?? []));
+        $sub_input = $inPagination ? ($_SESSION['av_sub_folders'] ?? false) : ($provided !== null ? ($source['sub_folders'] ?? false) : rcube_utils::get_input_value('sub_folders', rcube_utils::INPUT_POST));
+        $exclude_trash = $inPagination ? ($_SESSION['av_exclude_trash'] ?? false) : ($provided !== null ? ($source['exclude_trash'] ?? false) : rcube_utils::get_input_value('exclude_trash', rcube_utils::INPUT_POST));
+        $exclude_spam = $inPagination ? ($_SESSION['av_exclude_spam'] ?? false) : ($provided !== null ? ($source['exclude_spam'] ?? false) : rcube_utils::get_input_value('exclude_spam', rcube_utils::INPUT_POST));
+        $scope = $this->normalize_folder_scope($mbox, $folders_input, $sub_input, $exclude_trash, $exclude_spam);
+        $within = !$inPagination && $provided === null && $this->boolean_value(rcube_utils::get_input_value('within_results', rcube_utils::INPUT_POST));
+        $saved_parent = null;
+        $context = false;
+        if ($within) {
+            $context = $this->active_search_context(rcube_utils::get_input_string('_search', rcube_utils::INPUT_POST));
+            if ($context === false) {
+                $this->rc->output->show_message('searchexpired', 'error');
+                $this->rc->output->command('plugin.search_complete', false);
+                $this->rc->output->send();
+                return;
+            }
+            $scope = $context['scope'];
+            $current = $context['current'];
+        } elseif (!$inPagination && $provided === null) {
+            $name = $this->normalize_search_name(rcube_utils::get_input_value('saved_name', rcube_utils::INPUT_POST, true));
+            if ($name !== '') {
+                $saved = $this->saved_refinement($name);
+                if ($saved === false) {
+                    $this->rc->output->show_message($this->gettext('searchnotfound'), 'error');
+                    $this->rc->output->command('plugin.search_complete', false);
+                    $this->rc->output->send();
+                    return;
+                }
+                $scope = $this->normalize_folder_scope($saved['folder'], $saved['folders'], $saved['sub_folders'], $saved['exclude_trash'], $saved['exclude_spam']);
+                $saved_parent = $saved['base_query'];
+            }
+        }
+        if ($scope === false || ($current !== '' && !$this->valid_folder($current))) {
             $this->rc->output->show_message($this->gettext('invalidcriteria'), 'error');
             $this->rc->output->command('plugin.search_complete', false);
             $this->rc->output->send();
             return;
         }
-        $mbox = strlen($mbox) ? $mbox : $storage->get_folder();
-        $requested_headers = $inPagination ? ($_SESSION['av_quick_headers'] ?? null) : rcube_utils::get_input_value('quick_headers', rcube_utils::INPUT_POST);
+        $mbox = $scope['folder'];
+        $sub = $this->boolean_value($scope['sub_folders']);
+        $requested_headers = $inPagination ? ($_SESSION['av_quick_headers'] ?? null) : ($provided !== null ? ($source['quick_headers'] ?? null) : rcube_utils::get_input_value('quick_headers', rcube_utils::INPUT_POST));
+        $folder_headers = $inPagination ? ($_SESSION['av_folder_headers'] ?? []) : ($provided !== null ? ($source['folder_headers'] ?? []) : $this->folder_headers_input(rcube_utils::get_input_value('folder_headers', rcube_utils::INPUT_POST)));
+        if ($within && !$folder_headers) { $folder_headers = $context['folder_headers']; }
         $quick_headers = $this->quick_search_headers($mbox === 'all' ? ($current ?: $storage->get_folder()) : $mbox, $requested_headers);
-        $search_str = $this->get_search_query($search, $quick_headers);
+        $search_str = $parts === false ? 0 : $this->get_search_query($parts, $quick_headers);
         if ($parts === false || $search_str === 0 || $search_str === '') {
             $this->rc->output->show_message($this->gettext($parts === false || $search_str === 0 ? 'invalidcriteria' : 'emptysearch'), 'error');
             $this->rc->output->command('plugin.search_complete', false);
@@ -1106,16 +1357,45 @@ class advanced_search extends rcube_plugin
             return;
         }
 
-        $sub = $inPagination ? ($_SESSION['av_sub_folders'] ?? false) : rcube_utils::get_input_value('sub_folders', rcube_utils::INPUT_POST);
-        $sub = $this->boolean_value($sub);
-        $request = $inPagination ? ($_SESSION['search_request'] ?? null) : $this->search_request($parts, $mbox, $sub, $quick_headers);
+        $parent = $inPagination ? ($_SESSION['av_refinement_parent'] ?? null) : ($provided !== null ? ($source['base_query'] ?? null) : ($within ? $context['base'] : $saved_parent));
+        if ($parent !== null && !$this->valid_base_query($parent)) { $parent = null; }
+        $request_scope = $scope['folders'] || $this->boolean_value($scope['exclude_trash']) || $this->boolean_value($scope['exclude_spam']) || $folder_headers || $parent !== null ? [$scope, $folder_headers, $parent] : [];
+        $request = $inPagination ? ($_SESSION['search_request'] ?? null) : $this->search_request($parts, $mbox, $sub, $quick_headers, $request_scope);
         $saved = $inPagination && !empty($_SESSION['search']) && $this->is_search_request($request);
-        $folders = $saved ? [] : $this->search_folders($mbox, $sub);
-        if ($mbox !== 'all') {
-            $current = $mbox;
-        } elseif (!strlen($current)) {
-            $current = $storage->get_folder() ?: 'INBOX';
+        $folders = $saved ? [] : $this->search_folders($mbox, $sub, $scope);
+        if ($within) {
+            $folders = array_values(array_filter($folders, static function ($folder) use ($context) {
+                return in_array($folder, $context['folders'], true) && (!isset($context['uids'][$folder]) || $context['uids'][$folder] !== '');
+            }));
         }
+        if (!$saved && !$folders) {
+            if ($within) { $this->rc->output->show_message('searchnomatch', 'notice'); }
+            else { $this->rc->output->show_message($this->gettext('nofolders'), 'error'); }
+            $this->rc->output->command('plugin.search_complete', false);
+            $this->rc->output->send();
+            return;
+        }
+        $queries = $saved ? ($_SESSION['search'][0] ?? $search_str) : $this->search_queries($parts, $folders, $scope, $quick_headers, $folder_headers);
+        if ($queries === 0 || $queries === '' || $queries === []) {
+            $this->rc->output->show_message($this->gettext('invalidcriteria'), 'error');
+            $this->rc->output->command('plugin.search_complete', false);
+            $this->rc->output->send();
+            return;
+        }
+        $refinement_query = null;
+        if (!$saved && $parent !== null) {
+            $refinement_query = $this->refinement_query($parent, $queries, $folders);
+            $queries = $within ? $this->refinement_query($parent, $queries, $folders, $context['uids']) : $refinement_query;
+            if (!$queries) {
+                $this->rc->output->show_message($this->gettext('nofolders'), 'error');
+                $this->rc->output->command('plugin.search_complete', false);
+                $this->rc->output->send();
+                return;
+            }
+        } elseif ($saved) { $refinement_query = $_SESSION['av_refinement_query'] ?? null; }
+        if (!$saved && $mbox !== 'all') {
+            $current = in_array($current, $folders, true) ? $current : (in_array($mbox, $folders, true) ? $mbox : $folders[0]);
+        } elseif (!strlen($current)) { $current = $storage->get_folder() ?: 'INBOX'; }
         $storage->set_folder($current);
         $_SESSION['mbox'] = $current;
 
@@ -1130,7 +1410,7 @@ class advanced_search extends rcube_plugin
             }
         } else {
             $storage->set_search_set(null);
-            $storage->search($folders, $search_str, RCUBE_CHARSET, rcmail_action_mail_index::sort_column());
+            $storage->search($folders, $queries, RCUBE_CHARSET, rcmail_action_mail_index::sort_column());
         }
 
         $set = $storage->get_search_set();
@@ -1143,21 +1423,28 @@ class advanced_search extends rcube_plugin
         $_SESSION['page'] = $page;
         $_SESSION['search'] = $set;
         $_SESSION['search_request'] = $request;
-        $_SESSION['search_scope'] = $mbox === 'all' ? 'all' : ($sub ? 'sub' : 'base');
+        $_SESSION['search_scope'] = $mbox === 'all' || count($scope['folders']) > 1 ? 'all' : ($sub ? 'sub' : 'base');
         $_SESSION['last_text_search'] = '';
         $_SESSION['search_filter'] = 'ALL';
         $_SESSION['search_interval'] = '';
         $_SESSION['av_search'] = $parts;
         $_SESSION['av_folder'] = $mbox;
         $_SESSION['av_current_folder'] = $current;
-        $_SESSION['av_sub_folders'] = $sub ? 'true' : 'false';
+        $_SESSION['av_folders'] = $scope['folders'];
+        $_SESSION['av_sub_folders'] = $scope['sub_folders'];
+        $_SESSION['av_exclude_trash'] = $scope['exclude_trash'];
+        $_SESSION['av_exclude_spam'] = $scope['exclude_spam'];
         $_SESSION['av_quick_headers'] = $quick_headers;
+        $_SESSION['av_folder_headers'] = $folder_headers;
+        if ($parent !== null) { $_SESSION['av_refinement_parent'] = $parent; } else { unset($_SESSION['av_refinement_parent']); }
+        if ($refinement_query !== null) { $_SESSION['av_refinement_query'] = $refinement_query; } else { unset($_SESSION['av_refinement_query']); }
 
         $flags = $this->search_flag_filters($parts);
         $this->rc->output->set_env('advanced_search_flag_filter', !empty($flags));
         $this->rc->output->set_env('advanced_search_flags', $flags);
         $this->rc->output->set_env('advanced_search_quick_headers', $quick_headers);
         $this->rc->output->set_env('advanced_search_incomplete', !empty($result->incomplete));
+        $this->rc->output->set_env('advanced_search_refined', $parent !== null);
         $this->rc->output->set_env('search_request', $request);
         $this->rc->output->set_env('search_text', '');
         $this->rc->output->set_env('search_filter', 'ALL');
@@ -1195,22 +1482,150 @@ class advanced_search extends rcube_plugin
         $this->rc->output->send();
     }
 
-    private function search_folders($mbox, $sub_folders)
+    private function search_folders($mbox, $sub_folders, $scope = [])
     {
         $storage = $this->rc->get_storage();
+        $folders = [];
         if ($mbox === 'all') {
             $folders = (array) $storage->list_folders_subscribed('', '*', 'mail', null, true);
             natcasesort($folders);
-        } elseif ($sub_folders) {
-            $folders = (array) $storage->list_folders_subscribed($mbox . $storage->get_hierarchy_delimiter(), '*', 'mail');
-            natcasesort($folders);
-            array_unshift($folders, $mbox);
         } else {
-            $folders = [$mbox];
+            $selected = !empty($scope['folders']) ? $scope['folders'] : [$mbox];
+            foreach ($selected as $folder) {
+                $folders[] = $folder;
+                if ($sub_folders) {
+                    $children = (array) $storage->list_folders_subscribed($folder . $storage->get_hierarchy_delimiter(), '*', 'mail');
+                    natcasesort($children);
+                    $folders = array_merge($folders, $children);
+                }
+            }
         }
+        $folders = array_values(array_unique(array_filter($folders, function ($folder) use ($scope) {
+            return $this->valid_folder($folder) && $folder !== '' && !$this->folder_excluded($folder, $scope);
+        })));
+        return $folders;
+    }
 
-        $folders = array_values(array_unique(array_filter($folders, static function ($folder) { return is_string($folder) && strlen($folder); })));
-        return $folders ?: ['INBOX'];
+    private function search_queries($parts, $folders, $scope, $quick_headers, $folder_headers)
+    {
+        $queries = [];
+        $multi = count($scope['folders'] ?? []) > 1;
+        foreach ($folders as $folder) {
+            $headers = $quick_headers;
+            if ($multi && $this->has_quick_search($parts)) {
+                $headers = $folder_headers[$folder] ?? $this->quick_search_headers($folder);
+                if (!isset($folder_headers[$folder])) {
+                    foreach ($scope['folders'] as $selected) {
+                        $delimiter = $this->rc->get_storage()->get_hierarchy_delimiter();
+                        if ($delimiter && strpos($folder, $selected . $delimiter) === 0 && isset($folder_headers[$selected])) { $headers = $folder_headers[$selected]; break; }
+                    }
+                }
+            }
+            $query = $this->get_search_query($parts, $headers);
+            if ($query === 0 || $query === '') { return $query; }
+            $queries[$folder] = $query;
+        }
+        $unique = array_values(array_unique($queries));
+        return count($unique) === 1 ? $unique[0] : $queries;
+    }
+
+    private function result_folders($result, $fallback)
+    {
+        $folders = [];
+        if ($result && !empty($result->multi)) {
+            $listed = $result->get_parameters('MAILBOX');
+            if (is_array($listed)) { $folders = $listed; }
+            foreach ((array) $result->sets as $set) {
+                $folder = $set->get_parameters('MAILBOX');
+                if (is_string($folder) && $folder !== '' && !in_array($folder, $folders, true)) { $folders[] = $folder; }
+            }
+        } elseif ($result) {
+            $folder = $result->get_parameters('MAILBOX');
+            if (is_string($folder) && $folder !== '') { $folders[] = $folder; }
+        }
+        return $folders ?: [$fallback];
+    }
+
+    private function result_uids($result, $fallback)
+    {
+        $uids = [];
+        $sets = $result && !empty($result->multi) ? (array) $result->sets : [$result];
+        foreach ($sets as $set) {
+            if (!is_object($set) || !method_exists($set, 'get_compressed')) { continue; }
+            $folder = $set->get_parameters('MAILBOX');
+            if (!is_string($folder) || $folder === '') { $folder = $fallback; }
+            $compressed = $set->get_compressed();
+            if (is_string($compressed) && $compressed !== '' && strlen($compressed) <= self::MAX_UID_QUERY && preg_match('/^[0-9,:]+$/D', $compressed)) {
+                $uids[$folder] = $compressed;
+            } elseif ($compressed === '') { $uids[$folder] = ''; }
+        }
+        return $uids;
+    }
+
+    private function active_search_context($request)
+    {
+        if (!is_string($request) || $request === '' || $request !== ($_SESSION['search_request'] ?? null)
+            || empty($_SESSION['search']) || !is_object($_SESSION['search'][1] ?? null) || !empty($_SESSION['search'][1]->incomplete)) { return false; }
+        $result = $_SESSION['search'][1];
+        $plugin = $this->is_search_request($request);
+        $current = $plugin ? ($_SESSION['av_current_folder'] ?? $this->rc->get_storage()->get_folder()) : ($this->rc->get_storage()->get_folder() ?: ($_SESSION['mbox'] ?? 'INBOX'));
+        $scope = $_SESSION['search_scope'] ?? 'base';
+        $folder = $plugin ? ($_SESSION['av_folder'] ?? $current) : ($scope === 'all' ? 'all' : $current);
+        $folders = $plugin ? ($_SESSION['av_folders'] ?? []) : ($scope === 'all' || $scope === 'sub' ? [] : (!empty($result->multi) ? $this->result_folders($result, $current) : []));
+        if ($scope !== 'all' && count($folders) > 1) { $folder = $folders[0]; }
+        $scope = $this->normalize_folder_scope($folder, $folders, $plugin ? ($_SESSION['av_sub_folders'] ?? false) : $scope === 'sub',
+            $plugin ? ($_SESSION['av_exclude_trash'] ?? false) : false, $plugin ? ($_SESSION['av_exclude_spam'] ?? false) : false);
+        if ($scope === false) { return false; }
+        $base = $plugin && isset($_SESSION['av_refinement_query']) ? $_SESSION['av_refinement_query'] : ($_SESSION['search'][0] ?? null);
+        if (!$this->valid_base_query($base)) { return false; }
+        return [
+            'scope' => $scope, 'current' => $current, 'base' => $base,
+            'folders' => $this->result_folders($result, $current), 'uids' => $this->result_uids($result, $current),
+            'parent' => $plugin ? ($_SESSION['av_refinement_parent'] ?? null) : null,
+            'folder_headers' => $plugin ? ($_SESSION['av_folder_headers'] ?? []) : [],
+        ];
+    }
+
+    private function valid_base_query($query)
+    {
+        $valid = static function ($part) {
+            if (!is_string($part) || $part === '' || strlen($part) > 65536 || strpos($part, "\0") !== false) { return false; }
+            $plain = preg_replace('/\{\d+\}\r\n/', '', $part);
+            return strpbrk($plain, "\r\n") === false;
+        };
+        if (is_string($query)) { return $valid($query); }
+        if (!is_array($query) || !$query || count($query) > 100) { return false; }
+        foreach ($query as $folder => $part) {
+            if (!is_string($folder) || !$this->valid_folder($folder) || !$valid($part)) { return false; }
+        }
+        return true;
+    }
+
+    private function base_for_folder($base, $folder)
+    {
+        return is_array($base) ? ($base[$folder] ?? null) : $base;
+    }
+
+    private function combine_search_query($base, $query)
+    {
+        if ($base === null) { return $query; }
+        return '(' . $base . ') (' . $query . ')';
+    }
+
+    private function refinement_query($base, $query, $folders, $uids = [])
+    {
+        $queries = [];
+        foreach ($folders as $folder) {
+            $previous = $this->base_for_folder($base, $folder);
+            if ($previous === null) { continue; }
+            $new = is_array($query) ? ($query[$folder] ?? null) : $query;
+            if ($new === null || $new === '' || $new === 0) { continue; }
+            $combined = $this->combine_search_query($previous, $new);
+            if (isset($uids[$folder]) && $uids[$folder] !== '') { $combined = 'UID ' . $uids[$folder] . ' ' . $combined; }
+            $queries[$folder] = $combined;
+        }
+        $unique = array_values(array_unique($queries));
+        return count($unique) === 1 ? $unique[0] : $queries;
     }
 
     /**
@@ -1365,18 +1780,48 @@ class advanced_search extends rcube_plugin
 
         $prefs = (array) $this->rc->user->get_prefs();
         $saved = isset($prefs['advanced_search']) && is_array($prefs['advanced_search']) ? $prefs['advanced_search'] : [];
+        if (isset($saved[$search_name]) && !$this->boolean_value(rcube_utils::get_input_value('overwrite', rcube_utils::INPUT_POST))) {
+            $this->rc->output->show_message($this->gettext('searchnameexists'), 'error');
+            $this->rc->output->send();
+            return;
+        }
         $folder = rcube_utils::get_input_string('folder', rcube_utils::INPUT_POST, true);
-        if ($folder !== '' && !$this->valid_folder($folder)) {
+        $scope = $this->normalize_folder_scope($folder, rcube_utils::get_input_value('folders', rcube_utils::INPUT_POST, true) ?? [],
+            rcube_utils::get_input_value('sub_folders', rcube_utils::INPUT_POST), rcube_utils::get_input_value('exclude_trash', rcube_utils::INPUT_POST), rcube_utils::get_input_value('exclude_spam', rcube_utils::INPUT_POST));
+        $base = null;
+        $overwrite = $this->boolean_value(rcube_utils::get_input_value('overwrite', rcube_utils::INPUT_POST));
+        if ($this->boolean_value(rcube_utils::get_input_value('within_results', rcube_utils::INPUT_POST))) {
+            $context = $this->active_search_context(rcube_utils::get_input_string('_search', rcube_utils::INPUT_POST));
+            if ($context === false) {
+                $this->rc->output->show_message('searchexpired', 'error');
+                $this->rc->output->send();
+                return;
+            }
+            $scope = $context['scope'];
+            $base = $context['base'];
+            if ($this->is_search_request($_SESSION['search_request'] ?? null) && $parts === ($_SESSION['av_search'] ?? null) && $context['parent'] !== null) { $base = $context['parent']; }
+        } else {
+            $name = $this->normalize_search_name(rcube_utils::get_input_value('saved_name', rcube_utils::INPUT_POST, true));
+            if ($name === '' && $overwrite && isset($saved[$search_name]['base_query'])) { $name = $search_name; }
+            if ($name !== '') {
+                $previous = $this->saved_refinement($name, $saved);
+                if ($previous === false) {
+                    $this->rc->output->show_message($this->gettext('searchnotfound'), 'error');
+                    $this->rc->output->send();
+                    return;
+                }
+                $scope = $this->normalize_folder_scope($previous['folder'], $previous['folders'], $previous['sub_folders'], $previous['exclude_trash'], $previous['exclude_spam']);
+                $base = $previous['base_query'];
+            }
+        }
+        if ($scope === false) {
             $this->rc->output->show_message($this->gettext('invalidcriteria'), 'error');
             $this->rc->output->send();
             return;
         }
-        $saved[$search_name] = [
-            'search' => $parts,
-            'search_name' => $search_name,
-            'folder' => strlen($folder) ? $folder : $this->rc->storage->get_folder(),
-            'sub_folders' => $this->boolean_value(rcube_utils::get_input_value('sub_folders', rcube_utils::INPUT_POST)) ? 'true' : 'false',
-        ];
+        $favorite = isset($saved[$search_name]) && is_array($saved[$search_name]) ? $this->boolean_value($saved[$search_name]['favorite'] ?? false) : false;
+        $saved[$search_name] = array_merge(['search' => $parts, 'search_name' => $search_name], $scope, ['favorite' => $favorite]);
+        if ($base !== null) { $saved[$search_name]['base_query'] = $base; }
         if (!$this->rc->user->save_prefs(['advanced_search' => $saved])) {
             $this->rc->output->show_message('errorsaving', 'error');
         } else {
@@ -1416,16 +1861,24 @@ class advanced_search extends rcube_plugin
         $parts = $this->normalize_search_parts($search['search']);
         $query = $this->get_search_query($search['search']);
         $folder = $search['folder'] ?? '';
-        if ($parts === false || $query === 0 || $query === '' || !is_string($folder) || ($folder !== '' && !$this->valid_folder($folder))) {
-            return false;
+        $scope = $this->normalize_folder_scope($folder, $search['folders'] ?? [], $search['sub_folders'] ?? false, $search['exclude_trash'] ?? false, $search['exclude_spam'] ?? false);
+        if ($parts === false || $query === 0 || $query === '' || $scope === false) { return false; }
+        $normalized = array_merge(['search' => $parts, 'search_name' => $search_name], $scope, ['favorite' => $this->boolean_value($search['favorite'] ?? false)]);
+        if (isset($search['base_query'])) {
+            if (!$this->valid_base_query($search['base_query'])) { return false; }
+            $normalized['base_query'] = $search['base_query'];
         }
+        return $normalized;
+    }
 
-        return [
-            'search' => $parts,
-            'search_name' => $search_name,
-            'folder' => $folder !== '' ? $folder : $this->rc->storage->get_folder(),
-            'sub_folders' => $this->boolean_value($search['sub_folders'] ?? false) ? 'true' : 'false',
-        ];
+    private function saved_refinement($name, $saved = null)
+    {
+        if ($saved === null) {
+            $prefs = (array) $this->rc->user->get_prefs();
+            $saved = isset($prefs['advanced_search']) && is_array($prefs['advanced_search']) ? $prefs['advanced_search'] : [];
+        }
+        $search = $this->normalize_saved_search($name, $saved[$name] ?? false);
+        return $search !== false && isset($search['base_query']) ? $search : false;
     }
 
     public function get_saved_search()
@@ -1441,17 +1894,78 @@ class advanced_search extends rcube_plugin
         $this->rc->output->send();
     }
 
-    private function get_saved_search_names()
+    public function run_saved_search()
+    {
+        $search_name = $this->normalize_search_name(rcube_utils::get_input_value('search_name', rcube_utils::INPUT_POST, true));
+        $prefs = (array) $this->rc->user->get_prefs();
+        $saved = isset($prefs['advanced_search']) && is_array($prefs['advanced_search']) ? $prefs['advanced_search'] : [];
+        $search = $this->normalize_saved_search($search_name, $saved[$search_name] ?? false);
+        if ($search === false) {
+            $this->rc->output->show_message($this->gettext('searchnotfound'), 'error');
+            $this->rc->output->command('plugin.search_complete', false);
+            $this->rc->output->send();
+            return;
+        }
+        $search['current_folder'] = $this->rc->get_storage()->get_folder() ?: 'INBOX';
+        $search['quick_headers'] = $this->quick_search_headers($search['folder'] === 'all' ? $search['current_folder'] : $search['folder']);
+        $search['folder_headers'] = $this->folder_headers_input(rcube_utils::get_input_value('folder_headers', rcube_utils::INPUT_POST));
+        $this->rc->output->command('plugin.load_saved_search', $search);
+        $this->trigger_search(false, $search);
+    }
+
+    public function rename_search()
+    {
+        $old = $this->normalize_search_name(rcube_utils::get_input_value('search_name', rcube_utils::INPUT_POST, true));
+        $new = $this->normalize_search_name(rcube_utils::get_input_value('new_name', rcube_utils::INPUT_POST, true));
+        $prefs = (array) $this->rc->user->get_prefs();
+        $saved = isset($prefs['advanced_search']) && is_array($prefs['advanced_search']) ? $prefs['advanced_search'] : [];
+        if ($old === '' || $new === '') { $this->rc->output->show_message($this->gettext('searchnameempty'), 'error'); }
+        elseif (!isset($saved[$old])) { $this->rc->output->show_message($this->gettext('searchnotfound'), 'error'); }
+        elseif ($old !== $new && isset($saved[$new])) { $this->rc->output->show_message($this->gettext('searchnameexists'), 'error'); }
+        elseif ($old === $new) { $this->rc->output->command('plugin.saved_search_renamed', ['old' => $old, 'new' => $new]); }
+        else {
+            $entry = $saved[$old];
+            if (!is_array($entry)) { $this->rc->output->show_message($this->gettext('searchnotfound'), 'error'); $this->rc->output->send(); return; }
+            unset($saved[$old]);
+            $entry['search_name'] = $new;
+            $saved[$new] = $entry;
+            if (!$this->rc->user->save_prefs(['advanced_search' => $saved])) { $this->rc->output->show_message('errorsaving', 'error'); }
+            else {
+                $this->rc->output->show_message('"' . rcube::Q($new) . '" ' . $this->gettext('renamed_search'), 'confirmation');
+                $this->rc->output->command('plugin.saved_search_renamed', ['old' => $old, 'new' => $new]);
+            }
+        }
+        $this->rc->output->send();
+    }
+
+    public function favorite_search()
+    {
+        $name = $this->normalize_search_name(rcube_utils::get_input_value('search_name', rcube_utils::INPUT_POST, true));
+        $prefs = (array) $this->rc->user->get_prefs();
+        $saved = isset($prefs['advanced_search']) && is_array($prefs['advanced_search']) ? $prefs['advanced_search'] : [];
+        if ($name === '' || !isset($saved[$name]) || !is_array($saved[$name])) { $this->rc->output->show_message($this->gettext('searchnotfound'), 'error'); }
+        else {
+            $favorite = $this->boolean_value(rcube_utils::get_input_value('favorite', rcube_utils::INPUT_POST));
+            $saved[$name]['favorite'] = $favorite;
+            if (!$this->rc->user->save_prefs(['advanced_search' => $saved])) { $this->rc->output->show_message('errorsaving', 'error'); }
+            else { $this->rc->output->command('plugin.saved_search_favorite', ['name' => $name, 'favorite' => $favorite]); }
+        }
+        $this->rc->output->send();
+    }
+
+    private function get_saved_search_names($favorites_only = false)
     {
         $prefs = (array) $this->rc->user->get_prefs();
         $saved = isset($prefs['advanced_search']) && is_array($prefs['advanced_search']) ? $prefs['advanced_search'] : [];
         $names = [];
-        foreach (array_keys($saved) as $name) {
+        $favorites = [];
+        foreach ($saved as $name => $entry) {
             $name = (string) $name;
             if ($name !== '' && $this->normalize_search_name($name) === $name) {
-                $names[] = $name;
+                if (is_array($entry) && $this->boolean_value($entry['favorite'] ?? false)) { $favorites[] = $name; }
+                else { $names[] = $name; }
             }
         }
-        return $names;
+        return $favorites_only ? $favorites : array_merge($favorites, $names);
     }
 }

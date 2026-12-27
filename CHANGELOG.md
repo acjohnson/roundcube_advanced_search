@@ -16,6 +16,9 @@ All notable changes to `advanced_search` should be documented in this file.
 - Match native quick-search word/phrase behavior in Subject Contains (unquoted words are ANDed; quoted phrases stay together) and expose an explicit Subject or From criterion for Inbox's native default headers.
 - Add a default Quick search fields criterion that follows Roundcube's folder-specific native search options and displays the effective fields; explicit Subject Contains remains subject-only.
 - Preserve Elastic's light and dark search-field colors when Chrome autofills a criterion without disabling browser suggestions.
+- Add Search within results for native and Advanced Search results, with repeatable narrowing, exact UID intersection when available and saved refinements that remain reusable.
+- Add native attachment-presence criteria, inclusive received/sent date ranges and rolling/calendar presets, multifolder selection and Trash/Spam exclusions; preserve per-folder quick-search fields.
+- Add nested criteria groups, group/criterion exclusion and a live criteria preview; improve saved searches with Run, Favorite, Rename and explicit Overwrite.
 
 ## [2.1.7] - 2026-04-11
 

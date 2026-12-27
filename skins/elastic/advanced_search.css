@@ -9,6 +9,10 @@
 }
 
 .advanced_search_dialog .saved_searches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
     margin: 0 0 .75rem;
 }
 
@@ -126,8 +130,86 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
     max-width: 100%;
 }
 
-#adsearch-popup .adv-search-secondary-actions input {
+#adsearch-popup .adv-search-secondary-actions input,
+#adsearch-popup .adv-search-secondary-actions button {
     margin: .15rem .25rem .15rem 0;
+}
+
+#adsearch-popup .adv-search-folder-list {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: .25rem;
+}
+
+#adsearch-popup .adv-search-folder-list select {
+    min-width: 12rem;
+    max-width: 100%;
+}
+
+#adsearch-popup .adv-search-date-options {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    align-items: center;
+}
+
+#adsearch-popup .adv-search-date-options select,
+#adsearch-popup .adv-search-date-options input {
+    width: auto;
+    min-width: 7rem;
+    max-width: 100%;
+}
+
+#adsearch-popup .adv-search-group-box {
+    border: 1px solid rgba(127, 127, 127, .4);
+    border-radius: .3rem;
+    padding: .35rem;
+    margin: .2rem 0;
+}
+
+#adsearch-popup .adv-search-group-title {
+    font-weight: 600;
+}
+
+#adsearch-popup .adv-search-group-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 .2rem;
+}
+
+#adsearch-popup .adv-search-group-table .adv-search-and-or {
+    width: 4.5rem;
+}
+
+#adsearch-popup .adv-search-preview,
+#adsearch-popup .adv-search-refinement {
+    margin: .75rem .25rem 0;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+}
+
+#adsearch-popup .adv-search-refinement {
+    font-weight: 600;
+}
+
+#adsearch-popup .adv-search-refining .adv-search-folder-options > :not(.adv-search-where) {
+    display: none !important;
+}
+
+#messagelist-header .toolbar a.advanced-search-within {
+    width: auto;
+    padding: 0 .4rem;
+    white-space: nowrap;
+}
+
+#messagelist-header .toolbar a.advanced-search-within:before {
+    content: "\f002";
+}
+
+#messagelist-header .toolbar a.advanced-search-within .inner {
+    display: inline;
+    padding-left: .3rem;
+    font-size: .8rem;
 }
 
 #adsearch-popup .adv-search-hint,
@@ -210,8 +292,15 @@ html.dark-mode #adsearch-popup input[name="filter-val"]:focus {
 
     #adsearch-popup input[name="filter-val"],
     #adsearch-popup select[name="folder"],
-    #adsearch-popup select[name="filter"] {
+    #adsearch-popup select[name="filter"],
+    #adsearch-popup .adv-search-folder-list select,
+    #adsearch-popup .adv-search-date-options select,
+    #adsearch-popup .adv-search-date-options input {
         width: 100%;
+    }
+
+    #messagelist-header .toolbar a.advanced-search-within .inner {
+        display: none;
     }
 }
 
