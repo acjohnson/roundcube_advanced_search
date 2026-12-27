@@ -2,7 +2,7 @@
 /**
  * Processing an advanced search over an E-Mail Account
  *
- * @version 3.7.1
+ * @version 3.7.2
  * @licence GNU GPLv3+
  * @author  Wilwert Claude
  * @author  Ludovicy Steve
@@ -18,7 +18,7 @@ class advanced_search extends rcube_plugin
 {
 
     
-    const PLUGIN_VERSION = '3.7.1';
+    const PLUGIN_VERSION = '3.7.2';
     const SEARCH_REQUEST = 'advanced_search_active';
     const PLUGIN_PACKAGE = 'acjohnson/advanced_search';
     const QUICK_HEADERS = ['subject', 'from', 'to', 'cc', 'bcc', 'replyto', 'followupto', 'body', 'text'];
@@ -27,6 +27,8 @@ class advanced_search extends rcube_plugin
     const DATE_PRESETS = ['today', 'last7', 'last30', 'last90', 'thismonth', 'lastmonth', 'thisyear', 'lastyear', 'older1year'];
     const MAX_GROUP_DEPTH = 5;
     const MAX_UID_QUERY = 4000;
+    const MULTIFOLDER_SORT_LIMIT = 1000;
+    const MULTIFOLDER_HEADER_CHUNK = 500;
     const PLUGIN_INFO = array(
         'name' => 'advanced_search',
         'vendor' => 'Aaron Johnson',
@@ -199,6 +201,10 @@ class advanced_search extends rcube_plugin
      */
     private $i18n_strings = [];
 
+    private $refinement_plan = null;
+    private $refinement_searching = false;
+    private $refinement_error = false;
+
     /**
      * Normalize a saved-search name to a safe, bounded plain-text key.
      *
@@ -289,6 +295,7 @@ class advanced_search extends rcube_plugin
         $this->include_script('advanced_search.js');
 
         if ('mail' == $this->rc->task) {
+            $this->add_hook('imap_search_before', [$this, 'imap_search_before']);
             $this->add_hook('messages_list', [$this, 'messages_list']);
             $this->add_hook('ready', [$this, 'ready']);
             if (empty($this->rc->action)) {
@@ -318,6 +325,7 @@ class advanced_search extends rcube_plugin
             $_GET['_mbox'] = $_REQUEST['_mbox'] = $_SESSION['av_current_folder'];
         }
         if (in_array($action, ['list', 'search'], true) && !$this->is_search_request($search)) {
+            unset($_SESSION['av_refinement_snapshot'], $_SESSION['av_multifolder_truncated']);
             $this->rc->output->set_env('search_request', '');
             $this->rc->output->set_env('advanced_search_show_folder', false);
             $this->rc->output->set_env('advanced_search_folders', []);
@@ -363,6 +371,7 @@ class advanced_search extends rcube_plugin
 
     public function ready($args)
     {
+        $this->refinement_error = false;
         $search = rcube_utils::get_input_string('_search', rcube_utils::INPUT_GPC);
         if (($args['task'] ?? null) === 'mail' && ($args['action'] ?? null) === 'list'
             && $this->is_search_request($search) && ($_SESSION['search_request'] ?? null) === $search
@@ -374,10 +383,13 @@ class advanced_search extends rcube_plugin
             $threading = (array) $this->rc->config->get('message_threading', []);
             $threads = isset($_GET['_threads']) ? $this->boolean_value($_GET['_threads'])
                 : ($threading[$current] ?? $this->rc->config->get('default_list_mode', 'list') === 'threads');
+            $previous = $_SESSION['search'];
             $storage->set_folder($current);
             $storage->set_threading($threads);
-            $storage->set_search_set($_SESSION['search']);
-            $_SESSION['search'] = $storage->refresh_search();
+            $storage->set_search_set($previous);
+            $refreshed = $storage->refresh_search();
+            if ($this->refinement_error) { $storage->set_search_set($previous); }
+            else { $_SESSION['search'] = $refreshed; }
         }
 
         return $args;
@@ -389,9 +401,16 @@ class advanced_search extends rcube_plugin
     public function messages_list($args)
     {
         $set = $this->rc->storage->get_search_set();
-        if (!$set || !$this->is_search_request($_SESSION['search_request'] ?? null)) {
-            return $args;
+        if (!$set || !is_object($set[1] ?? null)) { return $args; }
+        if (!empty($set[1]->multi)) {
+            $sorted = $this->sort_multifolder($set[1]);
+            if (is_array($sorted)) {
+                $page = max(1, (int) $this->rc->storage->get_page());
+                $size = max(1, (int) $this->rc->storage->get_pagesize());
+                $args['messages'] = array_slice($sorted, ($page - 1) * $size, $size);
+            }
         }
+        if (!$this->is_search_request($_SESSION['search_request'] ?? null)) { return $args; }
 
         $options = (array) $this->rc->config->get('advanced_search_display_options', []);
         $show_folder = !empty($options['_show_message_mbox_info']);
@@ -430,6 +449,72 @@ class advanced_search extends rcube_plugin
         $this->rc->output->set_env('advanced_search_folders', $folders);
 
         return $args;
+    }
+
+    /**
+     * Roundcube's multifolder sorting fetches at most 1,000 headers per folder and
+     * serializes only that aggregate index. Rebuild it from all folder UIDs when
+     * needed so pagination and later refinements retain the complete result.
+     */
+    private function sort_multifolder($result)
+    {
+        if (!is_object($result) || empty($result->multi) || !empty($result->incomplete)
+            || !method_exists($result, 'get') || !method_exists($result, 'get_parameters') || !method_exists($result, 'set_message_index')) { return null; }
+        $sort = rcmail_action_mail_index::sort_column();
+        $order = rcmail_action_mail_index::sort_order() ?: 'ASC';
+        if (!$sort) { return null; }
+        $large = [];
+        $total = 0;
+        foreach ((array) ($result->sets ?? []) as $set) {
+            if (!is_object($set) || !method_exists($set, 'get_parameters') || !method_exists($set, 'get') || !method_exists($set, 'count_messages')) { return null; }
+            $folder = $set->get_parameters('MAILBOX');
+            $count = $set->count_messages();
+            $total += $count;
+            if ($count > self::MULTIFOLDER_SORT_LIMIT) { $large[] = $folder; }
+        }
+        if (!$large) { return null; }
+        $index = $result->get();
+        if (!is_array($index)) { return null; }
+        $full = count($index) === $total;
+        if ($full && $result->get_parameters('SORT') === $sort) {
+            if ($result->get_parameters('ORDER') !== $order && method_exists($result, 'revert')) { $result->revert(); }
+            unset($_SESSION['av_multifolder_truncated']);
+            return null;
+        }
+        $storage = $this->rc->get_storage();
+        if (!method_exists($storage, 'fetch_headers') || !method_exists('rcube_imap_generic', 'sortHeaders')) {
+            $_SESSION['av_multifolder_truncated'] = ['request' => $_SESSION['search_request'] ?? null, 'folders' => $large];
+            return null;
+        }
+        $headers = [];
+        $missing = [];
+        foreach ((array) $result->sets as $set) {
+            $folder = $set->get_parameters('MAILBOX');
+            $uids = $set->get();
+            if (!is_array($uids) || !$this->valid_folder($folder) || $folder === '') { $_SESSION['av_multifolder_truncated'] = ['request' => $_SESSION['search_request'] ?? null, 'folders' => $large]; return null; }
+            foreach (array_chunk($uids, self::MULTIFOLDER_HEADER_CHUNK) as $chunk) {
+                $fetched = $storage->fetch_headers($folder, $chunk);
+                if (!is_array($fetched)) { $_SESSION['av_multifolder_truncated'] = ['request' => $_SESSION['search_request'] ?? null, 'folders' => $large]; return null; }
+                $found = [];
+                foreach ($fetched as $header) {
+                    if (!is_object($header) || !isset($header->uid)) { continue; }
+                    $header->folder = $folder;
+                    $found[$header->uid] = true;
+                    $headers[] = $header;
+                }
+                foreach ($chunk as $uid) {
+                    if (!isset($found[$uid])) { $missing[] = (object) ['uid' => $uid, 'folder' => $folder]; }
+                }
+            }
+        }
+        if (!$headers && $total) {
+            $_SESSION['av_multifolder_truncated'] = ['request' => $_SESSION['search_request'] ?? null, 'folders' => $large];
+            return null;
+        }
+        $headers = array_values(rcube_imap_generic::sortHeaders($headers, $sort, $order));
+        $result->set_message_index(array_merge($headers, $missing), $sort, $order);
+        unset($_SESSION['av_multifolder_truncated']);
+        return $headers;
     }
 
     /**
@@ -1325,6 +1410,7 @@ class advanced_search extends rcube_plugin
      */
     public function trigger_search($inPagination = false, $provided = null)
     {
+        $this->refinement_error = false;
         $storage = $this->rc->get_storage();
         $source = $provided !== null ? $provided : $_POST;
         $search = $inPagination ? ($_SESSION['av_search'] ?? null) : ($provided !== null ? ($source['search'] ?? null) : rcube_utils::get_input_value('search', rcube_utils::INPUT_POST, true));
@@ -1386,6 +1472,7 @@ class advanced_search extends rcube_plugin
         $parent = $inPagination ? ($_SESSION['av_refinement_parent'] ?? null) : ($provided !== null ? ($source['base_query'] ?? null) : ($within ? $context['base'] : $saved_parent));
         if ($parent !== null && !$this->valid_base_query($parent)) { $parent = null; }
         $request_scope = $scope['folders'] || $this->boolean_value($scope['exclude_trash']) || $this->boolean_value($scope['exclude_spam']) || $folder_headers || $parent !== null ? [$scope, $folder_headers, $parent] : [];
+        if ($within && $context['uids']) { $request_scope[] = md5(serialize($context['uids'])); }
         $request = $inPagination ? ($_SESSION['search_request'] ?? null) : $this->search_request($parts, $mbox, $sub, $quick_headers, $request_scope);
         $saved = $inPagination && !empty($_SESSION['search']) && $this->is_search_request($request);
         $folders = $saved ? [] : $this->search_folders($mbox, $sub, $scope);
@@ -1393,6 +1480,14 @@ class advanced_search extends rcube_plugin
             $folders = array_values(array_filter($folders, static function ($folder) use ($context) {
                 return in_array($folder, $context['folders'], true) && (!isset($context['uids'][$folder]) || $context['uids'][$folder] !== '');
             }));
+            foreach ($folders as $folder) {
+                if (!isset($context['uids'][$folder]) || $context['uids'][$folder] === false) {
+                    $this->refinement_unavailable();
+                    $this->rc->output->command('plugin.search_complete', false);
+                    $this->rc->output->send();
+                    return;
+                }
+            }
         }
         if (!$saved && !$folders) {
             if ($within) { $this->rc->output->show_message('searchnomatch', 'notice'); }
@@ -1409,9 +1504,15 @@ class advanced_search extends rcube_plugin
             return;
         }
         $refinement_query = null;
+        $snapshot = [];
         if (!$saved && $parent !== null) {
             $refinement_query = $this->refinement_query($parent, $queries, $folders);
             $queries = $within ? $this->refinement_query($parent, $queries, $folders, $context['uids']) : $refinement_query;
+            if ($within) {
+                foreach ($folders as $folder) {
+                    if (strlen($context['uids'][$folder]) > self::MAX_UID_QUERY) { $snapshot[$folder] = $context['uids'][$folder]; }
+                }
+            }
             if (!$queries) {
                 $this->rc->output->show_message($this->gettext('nofolders'), 'error');
                 $this->rc->output->command('plugin.search_complete', false);
@@ -1429,14 +1530,31 @@ class advanced_search extends rcube_plugin
         $page = max(1, $page);
         $continue = $inPagination && $this->boolean_value(rcube_utils::get_input_value('_continue', rcube_utils::INPUT_POST));
         $refresh = $inPagination && $this->boolean_value(rcube_utils::get_input_value('_refresh', rcube_utils::INPUT_POST));
+        $previous = $_SESSION['search'] ?? null;
+        $previous_snapshot = $_SESSION['av_refinement_snapshot'] ?? null;
+        $previous_truncated = $_SESSION['av_multifolder_truncated'] ?? null;
         if ($saved) {
-            $storage->set_search_set($_SESSION['search']);
-            if ($continue || $refresh) {
-                $storage->refresh_search();
-            }
+            $storage->set_search_set($previous);
+            if ($continue || $refresh) { $storage->refresh_search(); }
         } else {
+            unset($_SESSION['av_refinement_snapshot'], $_SESSION['av_multifolder_truncated']);
             $storage->set_search_set(null);
-            $storage->search($folders, $queries, RCUBE_CHARSET, rcmail_action_mail_index::sort_column());
+            $this->refinement_plan = $snapshot ? ['query' => $queries, 'uids' => $snapshot] : null;
+            try {
+                $storage->search($folders, $queries, RCUBE_CHARSET, rcmail_action_mail_index::sort_column());
+            } finally {
+                $this->refinement_plan = null;
+            }
+        }
+        if ($this->refinement_error) {
+            if ($within || $saved) {
+                $storage->set_search_set($previous);
+                if ($previous_snapshot !== null) { $_SESSION['av_refinement_snapshot'] = $previous_snapshot; }
+                if ($previous_truncated !== null) { $_SESSION['av_multifolder_truncated'] = $previous_truncated; }
+            }
+            $this->rc->output->command('plugin.search_complete', false);
+            $this->rc->output->send();
+            return;
         }
 
         $set = $storage->get_search_set();
@@ -1464,6 +1582,10 @@ class advanced_search extends rcube_plugin
         $_SESSION['av_folder_headers'] = $folder_headers;
         if ($parent !== null) { $_SESSION['av_refinement_parent'] = $parent; } else { unset($_SESSION['av_refinement_parent']); }
         if ($refinement_query !== null) { $_SESSION['av_refinement_query'] = $refinement_query; } else { unset($_SESSION['av_refinement_query']); }
+        if (!$saved) {
+            if ($snapshot) { $_SESSION['av_refinement_snapshot'] = ['request' => $request, 'query' => $queries, 'uids' => $snapshot]; }
+            else { unset($_SESSION['av_refinement_snapshot']); }
+        }
 
         $flags = $this->search_flag_filters($parts);
         $this->rc->output->set_env('advanced_search_flag_filter', !empty($flags));
@@ -1494,6 +1616,7 @@ class advanced_search extends rcube_plugin
             return;
         }
 
+        if ($result && !empty($result->multi)) { $this->sort_multifolder($result); }
         $headers = $count ? $storage->list_messages($current, $page, rcmail_action_mail_index::sort_column(), rcmail_action_mail_index::sort_order()) : [];
         $this->rcmail_js_message_list($headers);
         $this->rc->output->command('set_rowcount', rcmail_action_mail_index::get_messagecount_text($count, $page), $current);
@@ -1558,14 +1681,16 @@ class advanced_search extends rcube_plugin
     private function result_folders($result, $fallback)
     {
         $folders = [];
-        if ($result && !empty($result->multi)) {
+        if (!is_object($result) || !method_exists($result, 'get_parameters')) { return [$fallback]; }
+        if (!empty($result->multi)) {
             $listed = $result->get_parameters('MAILBOX');
             if (is_array($listed)) { $folders = $listed; }
-            foreach ((array) $result->sets as $set) {
+            foreach ((array) ($result->sets ?? []) as $set) {
+                if (!is_object($set) || !method_exists($set, 'get_parameters')) { continue; }
                 $folder = $set->get_parameters('MAILBOX');
                 if (is_string($folder) && $folder !== '' && !in_array($folder, $folders, true)) { $folders[] = $folder; }
             }
-        } elseif ($result) {
+        } else {
             $folder = $result->get_parameters('MAILBOX');
             if (is_string($folder) && $folder !== '') { $folders[] = $folder; }
         }
@@ -1575,17 +1700,65 @@ class advanced_search extends rcube_plugin
     private function result_uids($result, $fallback)
     {
         $uids = [];
-        $sets = $result && !empty($result->multi) ? (array) $result->sets : [$result];
+        if (!$result || !is_object($result) || !method_exists($result, 'get_parameters')) { return [$fallback => false]; }
+        if (!empty($result->multi)) {
+            $folders = $result->get_parameters('MAILBOX');
+            if (is_array($folders)) {
+                foreach ($folders as $folder) { if ($this->valid_folder($folder) && $folder !== '') { $uids[$folder] = false; } }
+            }
+            $sets = (array) ($result->sets ?? []);
+        } else { $sets = [$result]; }
         foreach ($sets as $set) {
-            if (!is_object($set) || !method_exists($set, 'get_compressed')) { continue; }
+            if (!is_object($set) || !method_exists($set, 'get_parameters')) { continue; }
             $folder = $set->get_parameters('MAILBOX');
             if (!is_string($folder) || $folder === '') { $folder = $fallback; }
-            $compressed = $set->get_compressed();
-            if (is_string($compressed) && $compressed !== '' && strlen($compressed) <= self::MAX_UID_QUERY && preg_match('/^[0-9,:]+$/D', $compressed)) {
+            if (!$this->valid_folder($folder) || $folder === '' || !empty($set->incomplete)
+                || (method_exists($set, 'is_error') && $set->is_error())) { $uids[$folder] = false; continue; }
+            $compressed = method_exists($set, 'get_compressed') ? $set->get_compressed() : null;
+            $count = method_exists($set, 'count_messages') ? $set->count_messages() : null;
+            if (is_string($compressed) && $compressed !== '' && $this->valid_uid_set($compressed)) {
                 $uids[$folder] = $compressed;
-            } elseif ($compressed === '') { $uids[$folder] = ''; }
+            } elseif ($compressed === '' && $count === 0) {
+                $uids[$folder] = '';
+            } elseif (method_exists($set, 'get')) {
+                $list = $set->get();
+                $compressed = is_array($list) ? $this->compress_uid_list($list) : false;
+                $uids[$folder] = $compressed !== false && ($compressed !== '' || $count === 0 || $count === null) ? $compressed : false;
+            } else { $uids[$folder] = false; }
         }
-        return $uids;
+        return $uids ?: [$fallback => false];
+    }
+
+    private function valid_uid_set($uids)
+    {
+        if (!is_string($uids) || $uids === '') { return false; }
+        foreach (explode(',', $uids) as $part) {
+            if (!preg_match('/\A[1-9][0-9]{0,9}(?::[1-9][0-9]{0,9})?\z/D', $part)) { return false; }
+            $range = explode(':', $part);
+            if ((int) $range[0] > 4294967295 || (isset($range[1]) && ((int) $range[1] > 4294967295 || (int) $range[1] < (int) $range[0]))) { return false; }
+        }
+        return true;
+    }
+
+    private function compress_uid_list($uids)
+    {
+        $normalized = [];
+        foreach ($uids as $uid) {
+            if ((!is_int($uid) && !is_string($uid)) || !preg_match('/\A[1-9][0-9]{0,9}\z/D', (string) $uid) || (int) $uid > 4294967295) { return false; }
+            $normalized[] = (int) $uid;
+        }
+        if (!$normalized) { return ''; }
+        sort($normalized, SORT_NUMERIC);
+        $parts = [];
+        $start = $end = $normalized[0];
+        foreach (array_slice($normalized, 1) as $uid) {
+            if ($uid === $end) { continue; }
+            if ($uid === $end + 1) { $end = $uid; continue; }
+            $parts[] = $start === $end ? (string) $start : $start . ':' . $end;
+            $start = $end = $uid;
+        }
+        $parts[] = $start === $end ? (string) $start : $start . ':' . $end;
+        return implode(',', $parts);
     }
 
     private function active_search_context($request)
@@ -1604,9 +1777,14 @@ class advanced_search extends rcube_plugin
         if ($scope === false) { return false; }
         $base = $plugin && isset($_SESSION['av_refinement_query']) ? $_SESSION['av_refinement_query'] : ($_SESSION['search'][0] ?? null);
         if (!$this->valid_base_query($base)) { return false; }
+        $uids = $this->result_uids($result, $current);
+        $truncated = $_SESSION['av_multifolder_truncated'] ?? null;
+        if (is_array($truncated) && ($truncated['request'] ?? null) === $request) {
+            foreach ((array) ($truncated['folders'] ?? []) as $folder) { $uids[$folder] = false; }
+        }
         return [
             'scope' => $scope, 'current' => $current, 'base' => $base,
-            'folders' => $this->result_folders($result, $current), 'uids' => $this->result_uids($result, $current),
+            'folders' => $this->result_folders($result, $current), 'uids' => $uids,
             'parent' => $plugin ? ($_SESSION['av_refinement_parent'] ?? null) : null,
             'folder_headers' => $plugin ? ($_SESSION['av_folder_headers'] ?? []) : [],
         ];
@@ -1647,11 +1825,186 @@ class advanced_search extends rcube_plugin
             $new = is_array($query) ? ($query[$folder] ?? null) : $query;
             if ($new === null || $new === '' || $new === 0) { continue; }
             $combined = $this->combine_search_query($previous, $new);
-            if (isset($uids[$folder]) && $uids[$folder] !== '') { $combined = 'UID ' . $uids[$folder] . ' ' . $combined; }
+            if (isset($uids[$folder]) && is_string($uids[$folder]) && $uids[$folder] !== '' && strlen($uids[$folder]) <= self::MAX_UID_QUERY) {
+                $combined = 'UID ' . $uids[$folder] . ' ' . $combined;
+            }
             $queries[$folder] = $combined;
         }
         $unique = array_values(array_unique($queries));
         return count($unique) === 1 ? $unique[0] : $queries;
+    }
+
+    private function refinement_unavailable()
+    {
+        if ($this->refinement_error) { return; }
+        $this->refinement_error = true;
+        $this->rc->output->show_message($this->gettext('refinement_unavailable'), 'error');
+    }
+
+    /**
+     * Keep large UID snapshots out of IMAP commands while retaining native sorting,
+     * threading and continuation. The nested native search is guarded against recursion.
+     */
+    public function imap_search_before($args)
+    {
+        if ($this->refinement_searching) { return $args; }
+        $plan = $this->refinement_plan;
+        if ($plan === null) {
+            $plan = $_SESSION['av_refinement_snapshot'] ?? null;
+            if (!is_array($plan) || $this->rc->action === 'search' || !$this->is_search_request($_SESSION['search_request'] ?? null)
+                || ($plan['request'] ?? null) !== $_SESSION['search_request']) { return $args; }
+        }
+        if (!is_array($plan) || empty($plan['uids']) || ($plan['query'] ?? null) !== ($args['search'] ?? null)) { return $args; }
+        $folders = $args['folder'] ?? '';
+        $folders = is_array($folders) ? $folders : [$folders !== '' ? $folders : $this->rc->get_storage()->get_folder()];
+        $applies = false;
+        foreach ($folders as $folder) { if (isset($plan['uids'][$folder])) { $applies = true; break; } }
+        if (!$applies) { return $args; }
+
+        $result = $args['result'] ?? null;
+        if (!$result) {
+            $storage = $this->rc->get_storage();
+            $this->refinement_searching = true;
+            try { $result = $storage->search($args['folder'], $args['search'], $args['charset'] ?? null, $args['sort_field'] ?? null); }
+            finally { $this->refinement_searching = false; }
+            $set = $storage->get_search_set();
+            if (isset($set[4])) { $args['search_sorted'] = $set[4]; }
+        }
+        $filtered = $this->filter_refinement_result($result, $plan['uids']);
+        if ($filtered === false) {
+            $this->refinement_unavailable();
+            $filtered = $this->empty_refinement_result($result, $folders);
+        }
+        $args['result'] = $filtered;
+        return $args;
+    }
+
+    private function uid_ranges($uids)
+    {
+        if (!$this->valid_uid_set($uids)) { return false; }
+        $ranges = [];
+        foreach (explode(',', $uids) as $part) {
+            $range = explode(':', $part);
+            $ranges[] = [(int) $range[0], (int) ($range[1] ?? $range[0])];
+        }
+        usort($ranges, static function ($a, $b) { return $a[0] <=> $b[0]; });
+        $merged = [];
+        foreach ($ranges as $range) {
+            $last = count($merged) - 1;
+            if ($last >= 0 && $range[0] <= $merged[$last][1] + 1) { $merged[$last][1] = max($merged[$last][1], $range[1]); }
+            else { $merged[] = $range; }
+        }
+        return $merged;
+    }
+
+    private function uid_in_ranges($uid, $ranges)
+    {
+        $uid = (int) $uid;
+        $low = 0;
+        $high = count($ranges) - 1;
+        while ($low <= $high) {
+            $middle = intdiv($low + $high, 2);
+            if ($uid < $ranges[$middle][0]) { $high = $middle - 1; }
+            elseif ($uid > $ranges[$middle][1]) { $low = $middle + 1; }
+            else { return true; }
+        }
+        return false;
+    }
+
+    private function filter_refinement_result($result, $snapshots)
+    {
+        if (!is_object($result)) { return false; }
+        if (empty($result->multi)) {
+            if (!method_exists($result, 'get_parameters')) { return false; }
+            $folder = $result->get_parameters('MAILBOX');
+            return isset($snapshots[$folder]) ? $this->filter_refinement_set($result, $snapshots[$folder]) : $result;
+        }
+        if (!method_exists($result, 'get_parameters') || !method_exists($result, 'add') || empty($result->sets)) { return false; }
+        $folders = $result->get_parameters('MAILBOX');
+        $sets = [];
+        $changed = false;
+        foreach ((array) $result->sets as $set) {
+            if (!is_object($set) || !method_exists($set, 'get_parameters')) { return false; }
+            $folder = $set->get_parameters('MAILBOX');
+            if (isset($snapshots[$folder])) {
+                $filtered = $this->filter_refinement_set($set, $snapshots[$folder]);
+                if ($filtered === false) { return false; }
+                if ($filtered !== $set) { $changed = true; $set = $filtered; }
+            }
+            $sets[] = $set;
+        }
+        if (!$changed) { return $result; }
+        $class = get_class($result);
+        $filtered = new $class($folders);
+        foreach ($sets as $set) { $filtered->add($set); }
+        if (property_exists($result, 'folder')) { $filtered->folder = $result->folder; }
+        return $filtered;
+    }
+
+    private function filter_refinement_set($set, $snapshot)
+    {
+        if (!empty($set->incomplete) || (method_exists($set, 'is_error') && $set->is_error())) { return $set; }
+        $ranges = $this->uid_ranges($snapshot);
+        if ($ranges === false || !method_exists($set, 'get')) { return false; }
+        $uids = $set->get();
+        if (!is_array($uids)) { return false; }
+        $allowed = [];
+        foreach ($uids as $uid) {
+            if ((!is_int($uid) && !is_string($uid)) || !preg_match('/\A[1-9][0-9]{0,9}\z/D', (string) $uid) || (int) $uid > 4294967295) { return false; }
+            if ($this->uid_in_ranges($uid, $ranges)) { $allowed[] = $uid; }
+        }
+        if (count($allowed) === count($uids)) { return $set; }
+        if (method_exists($set, 'get_tree') && method_exists($set, 'init')) {
+            $tree = $this->filter_thread_tree($set->get_tree(), $ranges);
+            $filtered = clone $set;
+            $filtered->init('* THREAD ' . $this->thread_response($tree));
+            return $filtered;
+        }
+        if (!method_exists($set, 'filter')) { return false; }
+        $filtered = clone $set;
+        $filtered->filter($allowed);
+        return $filtered;
+    }
+
+    private function filter_thread_tree($tree, $ranges)
+    {
+        $filtered = [];
+        foreach ((array) $tree as $uid => $children) {
+            $children = $this->filter_thread_tree($children, $ranges);
+            if ($this->uid_in_ranges($uid, $ranges)) { $filtered[$uid] = $children; }
+            else { foreach ($children as $child => $descendants) { $filtered[$child] = $descendants; } }
+        }
+        return $filtered;
+    }
+
+    private function thread_response($tree)
+    {
+        $threads = '';
+        foreach ($tree as $uid => $children) {
+            $threads .= '(' . $uid;
+            if ($children) { $threads .= ' ' . $this->thread_response($children); }
+            $threads .= ')';
+        }
+        return $threads;
+    }
+
+    private function empty_refinement_result($result, $folders)
+    {
+        if (class_exists('rcube_result_index')) {
+            if (is_object($result) && !empty($result->multi) && class_exists('rcube_result_multifolder')) {
+                $empty = new rcube_result_multifolder($folders);
+                foreach ($folders as $folder) { $empty->add(new rcube_result_index($folder, '* SEARCH')); }
+                return $empty;
+            }
+            return new rcube_result_index(is_array($folders) ? ($folders[0] ?? '') : $folders, '* SEARCH');
+        }
+        if (is_object($result) && method_exists($result, 'filter')) {
+            $empty = clone $result;
+            if (!empty($empty->multi)) { foreach ((array) $empty->sets as $set) { $set->filter([]); } }
+            else { $empty->filter([]); }
+            return $empty;
+        }
+        return null;
     }
 
     /**
