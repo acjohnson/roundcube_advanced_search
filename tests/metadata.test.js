@@ -57,10 +57,15 @@ test('Git archives embed the deployed revision without hardcoding it', () => {
 test('subject search guidance distinguishes native sender and subject fields and explains phrases', () => {
     const labels = fs.readFileSync(path.join(root, 'localization/en_US.inc'), 'utf8');
     const config = fs.readFileSync(path.join(root, 'config.inc.php.dist'), 'utf8');
-    assert.match(labels, /subject_search_hint.*Subject Contains searches only the subject.*Unquoted words must all occur.*quotes for an exact phrase.*From by default.*Subject or From/);
+    assert.match(labels, /subject_search_hint.*Quick search fields \(default\).*Subject Contains searches only the subject.*Unquoted words must all occur.*quotes for an exact phrase.*From by default.*Subject or From/);
     assert.match(labels, /SUBJECT_OR_FROM.*Subject or From/);
-    assert.match(config, /'prefered_criteria'.*'SUBJECT', 'SUBJECT_OR_FROM'/);
+    assert.match(labels, /QUICK_SEARCH.*Quick search fields/);
+    assert.match(labels, /quick_search_fields.*Quick search fields:/);
+    assert.match(config, /'prefered_criteria'.*'QUICK_SEARCH', 'SUBJECT', 'SUBJECT_OR_FROM'/);
+    assert.match(config, /'default_criterion' => 'QUICK_SEARCH'/);
     assert.match(config, /'SUBJECT_OR_FROM' => 'Subject or From'/);
+    assert.match(config, /'QUICK_SEARCH' => 'Quick search fields'/);
+    assert.ok(readme.includes('**Quick search fields**'));
     assert.ok(readme.includes('**From** `ebay` **And** **Subject Contains** `order`'));
     assert.ok(readme.includes('**Subject or From**'));
     assert.ok(readme.includes('`"ebay order"`'));

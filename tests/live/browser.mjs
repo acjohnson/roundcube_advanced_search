@@ -128,7 +128,7 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             assert.equal(data.get(`search[${index}][excluded]`), criterion.excluded ? 'true' : 'false');
         }
         await page.waitForFunction(count => rcmail.env.search_request?.startsWith('advanced_search_active') && !rcmail.env.advanced_search_incomplete && !rcmail.busy && rcmail.env.messagecount === count && document.querySelectorAll('#messagelist tr.message').length === count, count);
-        return { subjects: (await rows()).map(row => row.subject).sort(), response: await advanced.text() };
+        return { subjects: (await rows()).map(row => row.subject).sort(), response: await advanced.text(), headers: data.get('quick_headers') };
     }
 
     function advancedSearch(folder, firstFilter, secondFilter, count) {
@@ -354,6 +354,50 @@ export async function runBrowserSuite({ base, imapPort, python, runtime, artifac
             await shot('subject-or-from');
             await page.locator('#adsearch-popup input[name=reset]').click();
             await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+        });
+
+        await step('Quick search fields follows native Inbox and folder-specific options', async () => {
+            await page.evaluate(() => rcmail.clear_messages());
+            await openDialog();
+            assert.equal(await page.locator('#adsearch-popup select[name=filter]').first().inputValue(), 'QUICK_SEARCH');
+            assert.equal(await page.locator('#adsearch-popup .adv-search-native-fields').innerText(), 'Quick search fields: Subject, From');
+            await page.locator('#adsearch-popup select[name=folder]').selectOption('Sent');
+            assert.equal(await page.locator('#adsearch-popup .adv-search-native-fields').innerText(), 'Quick search fields: Subject, To');
+            await page.locator('#adsearch-popup select[name=folder]').selectOption('INBOX');
+            await shot('quick-search-fields');
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+
+            const nativeDefault = await quickSearch('ebay order', 4, ['subject', 'from']);
+            const quickDefault = await advancedCriteria('INBOX', [{ filter: 'QUICK_SEARCH', value: 'ebay order' }], 4);
+            assert.deepEqual(quickDefault.subjects, nativeDefault);
+            assert.equal(quickDefault.headers, 'subject,from');
+            assert.ok(quickDefault.subjects.includes('Order received'));
+            await openDialog();
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1 }));
+            const nativeSubject = await quickSearch('ebay order', 3, ['subject']);
+            const quickSubject = await advancedCriteria('INBOX', [{ filter: 'QUICK_SEARCH', value: 'ebay order' }], 3);
+            assert.deepEqual(quickSubject.subjects, nativeSubject);
+            assert.equal(quickSubject.headers, 'subject');
+            assert.ok(!quickSubject.subjects.includes('Order received'));
+            await openDialog();
+            assert.equal(await page.locator('#adsearch-popup .adv-search-native-fields').innerText(), 'Quick search fields: Subject');
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+
+            await page.evaluate(() => rcmail.set_searchmods({ body: 1 }));
+            const nativeBody = await quickSearch('"occur only in the body"', 1, ['body']);
+            const quickBody = await advancedCriteria('INBOX', [{ filter: 'QUICK_SEARCH', value: '"occur only in the body"' }], 1);
+            assert.deepEqual(nativeBody, ['Body only probe']);
+            assert.deepEqual(quickBody.subjects, nativeBody);
+            assert.equal(quickBody.headers, 'body');
+            await openDialog();
+            assert.equal(await page.locator('#adsearch-popup .adv-search-native-fields').innerText(), 'Quick search fields: Body');
+            await page.locator('.advanced_search_dialog .ui-dialog-titlebar-close').click();
+
+            await page.evaluate(() => rcmail.set_searchmods({ subject: 1, from: 1 }));
+            await quickSearch('ebay order', 4, ['subject', 'from']);
+            report.quickFields = { default: quickDefault.subjects, subject: quickSubject.subjects, body: quickBody.subjects };
         });
 
         await step('sender-only eBay order reproduces zero subject matches and explicit native matching', async () => {

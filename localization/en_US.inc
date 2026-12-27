@@ -50,6 +50,7 @@
     $labels['SMALLER'] = 'Smaller Than';
     $labels['SUBJECT'] = 'Subject Contains';
     $labels['SUBJECT_OR_FROM'] = 'Subject or From';
+    $labels['QUICK_SEARCH'] = 'Quick search fields';
     $labels['name'] = 'Name';
     $labels['save'] = 'Save';
     $labels['mbox'] = 'Folder';
@@ -57,7 +58,8 @@
     $labels['searchoperator'] = 'Combine with the previous criterion';
     $labels['searchvalue'] = 'Search value';
     $labels['size_hint'] = 'Bytes or a size such as 1 MB';
-    $labels['subject_search_hint'] = 'Subject Contains searches only the subject. Unquoted words must all occur; use quotes for an exact phrase. In Inbox, Roundcube quick search also checks From by default; choose Subject or From to search both.';
+    $labels['subject_search_hint'] = 'Quick search fields (default) uses the same fields as Roundcube quick search. Subject Contains searches only the subject. Unquoted words must all occur; use quotes for an exact phrase. Roundcube checks Subject and From by default in Inbox; Subject or From explicitly searches both.';
+    $labels['quick_search_fields'] = 'Quick search fields:';
     $labels['emptysearch'] = 'Enter at least one search criterion.';
     $labels['invalidcriteria'] = 'Check the search criteria and values.';
     $labels['searchnameempty'] = 'Enter a name for this search.';
